@@ -13,6 +13,7 @@ const {
 } = require('../models');
 const { loginRequired, attachUser, roleRequired } = require('../middleware/auth');
 const { invalidateStaticCaches } = require('../utils/appCache');
+const { checkAttendanceFinalizedForRange } = require('../utils/attendanceCheck');
 
 router.use(attachUser);
 const uploadCSV = multer({
@@ -1425,6 +1426,14 @@ router.post('/api/cauhinh/dot-thanh-toan/save', loginRequired, roleRequired('adm
       return res.status(400).json({ ok: false, error: 'Thiếu thông tin số đợt, ngày bắt đầu hoặc ngày kết thúc' });
     }
 
+    const nextKhoa = is_khoa === true || is_khoa === 1;
+    if (nextKhoa) {
+      const chotCheck = await checkAttendanceFinalizedForRange(tu_ngay, den_ngay, { expandRelatedMonth: true });
+      if (!chotCheck.ok) {
+        return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
+      }
+    }
+
     const payload = {
       dot: parseInt(dot, 10),
       label: label ? String(label).trim() : `Đợt ${dot}: ${tu_ngay} → ${den_ngay}`,
@@ -1432,7 +1441,7 @@ router.post('/api/cauhinh/dot-thanh-toan/save', loginRequired, roleRequired('adm
       den_ngay,
       nam_hoc: nam_hoc || '2026-2027',
       ghi_chu: ghi_chu || null,
-      is_khoa: is_khoa === true || is_khoa === 1,
+      is_khoa: nextKhoa,
     };
 
     let record;
@@ -1457,7 +1466,14 @@ router.post('/api/cauhinh/dot-thanh-toan/:id/khoa', loginRequired, roleRequired(
     const dot = await CauHinhDotThanhToan.findByPk(id);
     if (!dot) return res.status(404).json({ ok: false, error: 'Không tìm thấy đợt thanh toán' });
 
-    dot.is_khoa = is_khoa !== undefined ? Boolean(is_khoa) : !dot.is_khoa;
+    const nextKhoa = is_khoa !== undefined ? Boolean(is_khoa) : !dot.is_khoa;
+    if (nextKhoa) {
+      const chotCheck = await checkAttendanceFinalizedForRange(dot.tu_ngay, dot.den_ngay, { expandRelatedMonth: true });
+      if (!chotCheck.ok) {
+        return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
+      }
+    }
+    dot.is_khoa = nextKhoa;
     await dot.save();
 
     return res.json({ ok: true, message: dot.is_khoa ? `Đã khóa sổ ${dot.label}` : `Đã mở khóa ${dot.label}`, is_khoa: dot.is_khoa });

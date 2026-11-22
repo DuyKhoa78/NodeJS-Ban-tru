@@ -17,6 +17,7 @@ const {
   KyTrucGV,
 } = require('../models');
 const { loginRequired, roleRequired } = require('../middleware/auth');
+const { checkAttendanceFinalizedForRange } = require('../utils/attendanceCheck');
 
 const router = express.Router();
 
@@ -700,10 +701,16 @@ router.put('/ky-tong-hop/:id', ketoanOrAdmin, async (req, res) => {
         } catch (syncErr) {
           console.warn('Lỗi đồng bộ KyTrucGV:', syncErr.message);
         }
-      } else if (trang_thai === 'da_chot' && !ky.ngay_chot) {
-        updateFields.ngay_chot = new Date();
-        updateFields.nguoi_chot_id = req.user?.id || null;
-        updateFields.nguoi_chot_ten = req.user?.fullname || req.user?.username || 'Super Admin';
+      } else if (trang_thai === 'da_chot') {
+        const chotCheck = await checkAttendanceFinalizedForRange(updateFields.tu_ngay, updateFields.den_ngay, { expandRelatedMonth: true });
+        if (!chotCheck.ok) {
+          return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
+        }
+        if (!ky.ngay_chot) {
+          updateFields.ngay_chot = new Date();
+          updateFields.nguoi_chot_id = req.user?.id || null;
+          updateFields.nguoi_chot_ten = req.user?.fullname || req.user?.username || 'Super Admin';
+        }
       }
     }
 
@@ -1391,6 +1398,16 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
 
     const startDate = tu_ngay_override || ky.tu_ngay;
     const endDate = den_ngay_override || ky.den_ngay;
+
+    // Ràng buộc: Chưa chốt điểm danh đầy đủ (kể cả hệ thống tự chốt) thì không được chốt/đồng bộ nguồn
+    const chotCheck = await checkAttendanceFinalizedForRange(startDate, endDate, { expandRelatedMonth: true });
+    if (!chotCheck.ok) {
+      return res.status(400).json({
+        ok: false,
+        error: chotCheck.error_message,
+        unfinalized_summary: chotCheck.summary_by_date,
+      });
+    }
 
     const {
       sortedStaff,
@@ -2101,6 +2118,16 @@ router.get('/ky-tong-hop/:id/preview-chot', ketoanViewOrAdmin, async (req, res) 
       return res.status(400).json({ ok: false, error: `Từ ngày (${tuNgay}) không được lớn hơn Đến ngày (${denNgay})` });
     }
 
+    // Ràng buộc: Chưa chốt điểm danh đầy đủ (kể cả hệ thống tự chốt) thì không được chốt kỳ/nguồn
+    const chotCheck = await checkAttendanceFinalizedForRange(tuNgay, denNgay, { expandRelatedMonth: true });
+    if (!chotCheck.ok) {
+      return res.status(400).json({
+        ok: false,
+        error: chotCheck.error_message,
+        unfinalized_summary: chotCheck.summary_by_date,
+      });
+    }
+
     const { sortedStaff } = await fetchAttendanceSourceData(tuNgay, denNgay);
     const dmList = await KeToanDanhMucKhoanChi.findAll({ where: { kich_hoat: true }, order: [['thu_tu_hien_thi', 'ASC']] });
 
@@ -2170,6 +2197,16 @@ const handleChotKy = async (req, res) => {
 
     if (tuNgayChot > denNgayChot) {
       return res.status(400).json({ ok: false, error: `Từ ngày (${tuNgayChot}) không được lớn hơn Đến ngày (${denNgayChot})` });
+    }
+
+    // Ràng buộc: Chưa chốt điểm danh đầy đủ (kể cả hệ thống tự chốt) thì không được chốt kỳ/nguồn
+    const chotCheck = await checkAttendanceFinalizedForRange(tuNgayChot, denNgayChot, { expandRelatedMonth: true });
+    if (!chotCheck.ok) {
+      return res.status(400).json({
+        ok: false,
+        error: chotCheck.error_message,
+        unfinalized_summary: chotCheck.summary_by_date,
+      });
     }
 
     // Kiểm tra không bị chồng lấn với các kỳ khác đã chốt trong quá khứ

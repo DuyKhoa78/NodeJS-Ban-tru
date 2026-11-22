@@ -20,6 +20,7 @@ router.use(attachUser);
 
 // ── In-memory cache ──────────────────────────────────────────────────
 const { appCache, invalidateStaticCaches } = require('../utils/appCache');
+const { checkAttendanceFinalizedForRange } = require('../utils/attendanceCheck');
 
 // ── helpers ──────────────────────────────────────────────────────────
 function getMondayOfWeek(dateStr) {
@@ -48,6 +49,13 @@ function parseTimeToMins(str, defaultMins) {
     return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
 }
 
+function minsToHHMM(mins) {
+    const clamped = Math.max(0, Math.min(1439, Math.round(mins)));
+    const h = Math.floor(clamped / 60);
+    const m = clamped % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 async function getAttendanceTimeConfig() {
     const cached = appCache.get('cauhinh_gio_diemdanh');
     if (cached) return cached;
@@ -57,17 +65,41 @@ async function getAttendanceTimeConfig() {
         const anEndStr = heThong?.gio_ket_thuc_an || '11:30';
         const nguStartStr = heThong?.gio_bat_dau_ngu || '11:20';
         const nguEndStr = heThong?.gio_ket_thuc_ngu || '12:00';
+        const anStartMins = parseTimeToMins(anStartStr, 655);
+        const anEndMins = parseTimeToMins(anEndStr, 690);
+        // Báo cáo Ăn: từ 11:20 (680) đến kết thúc điểm danh ăn + 5 phút
+        const bcAnStartMins = anEndMins < 680 ? anStartMins : 680;
+        const bcAnEndMins = Math.min(1439, anEndMins + 5);
+        const bcAnStartStr = minsToHHMM(bcAnStartMins);
+        const bcAnEndStr = minsToHHMM(bcAnEndMins);
+
+        const nguStartMins = parseTimeToMins(nguStartStr, 680);
+        const nguEndMins = parseTimeToMins(nguEndStr, 720);
+        // Báo cáo Ngủ: từ 11:40 (700) đến kết thúc điểm danh ngủ + 5 phút
+        const bcNguStartMins = nguEndMins < 700 ? nguStartMins : 700;
+        const bcNguEndMins = Math.min(1439, nguEndMins + 5);
+        const bcNguStartStr = minsToHHMM(bcNguStartMins);
+        const bcNguEndStr = minsToHHMM(bcNguEndMins);
+
         const cfg = {
             anStartStr,
             anEndStr,
-            anStartMins: parseTimeToMins(anStartStr, 655),
-            anEndMins: parseTimeToMins(anEndStr, 690),
+            anStartMins,
+            anEndMins,
             anLabel: `${anStartStr} – ${anEndStr}`,
+            bcAnStartStr,
+            bcAnEndStr,
+            bcAnStartMins,
+            bcAnEndMins,
             nguStartStr,
             nguEndStr,
-            nguStartMins: parseTimeToMins(nguStartStr, 680),
-            nguEndMins: parseTimeToMins(nguEndStr, 720),
+            nguStartMins,
+            nguEndMins,
             nguLabel: `${nguStartStr} – ${nguEndStr}`,
+            bcNguStartStr,
+            bcNguEndStr,
+            bcNguStartMins,
+            bcNguEndMins,
         };
         appCache.set('cauhinh_gio_diemdanh', cfg, 30);
         return cfg;
@@ -78,11 +110,19 @@ async function getAttendanceTimeConfig() {
             anStartMins: 655,
             anEndMins: 690,
             anLabel: '10:55 – 11:30',
+            bcAnStartStr: '11:20',
+            bcAnEndStr: '11:35',
+            bcAnStartMins: 680,
+            bcAnEndMins: 695,
             nguStartStr: '11:20',
             nguEndStr: '12:00',
             nguStartMins: 680,
             nguEndMins: 720,
             nguLabel: '11:20 – 12:00',
+            bcNguStartStr: '11:40',
+            bcNguEndStr: '12:05',
+            bcNguStartMins: 700,
+            bcNguEndMins: 725,
         };
     }
 }
@@ -354,11 +394,50 @@ router.get('/api/hocsinh/:loai', loginRequired, roleRequired('admin', 'hoc_vu', 
 // Export invalidate function để dùng ở nơi khác nếu cần
 router.invalidateStaticCaches = invalidateStaticCaches;
 
+/** GET /api/diemdanh/check-chot-range/?tu=YYYY-MM-DD&den=YYYY-MM-DD&loai=an|ngu|all&thang=&nam= */
+router.get('/api/diemdanh/check-chot-range/', loginRequired, async (req, res) => {
+    try {
+        const { tu, den, tu_ngay, den_ngay, loai, thang, nam, expand_month } = req.query;
+        const start = tu || tu_ngay;
+        const end = den || den_ngay || start;
+        if (!start) return res.status(400).json({ ok: false, error: 'Thiếu tham số ngày kiểm tra' });
+        const loaiTruc = (loai === 'an' || loai === '0') ? 0 : ((loai === 'ngu' || loai === '1') ? 1 : null);
+        const expandRelatedMonth = expand_month === 'false' || expand_month === '0' ? false : (start !== end || Boolean(thang && nam));
+        const targetMonth = (thang && nam) ? { year: parseInt(nam, 10), month: parseInt(thang, 10) } : null;
+
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            loaiTruc,
+            expandRelatedMonth,
+            targetMonth,
+        });
+        return res.json(chotCheck);
+    } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
 /** GET /api/diemdanh/range/?tu=YYYY-MM-DD&den=YYYY-MM-DD&loai=an|ngu */
 router.get('/api/diemdanh/range/', loginRequired, roleRequired('admin', 'hoc_vu', 'quan_ly', 'giao_vien'), async (req, res) => {
     try {
-        const { tu, den, loai } = req.query;
+        const { tu, den, loai, thang, nam } = req.query;
         if (!tu || !den) return res.status(400).json({ ok: false, error: 'Thiếu tham số tu/den' });
+
+        // Ràng buộc: Chưa chốt điểm danh (hệ thống tự chốt tính là chưa chốt) thì không được in/xuất danh sách học sinh
+        const loaiTruc = (loai === 'an' || loai === '0') ? 0 : ((loai === 'ngu' || loai === '1') ? 1 : null);
+        const targetMonth = (thang && nam) ? { year: parseInt(nam, 10), month: parseInt(thang, 10) } : null;
+        const chotCheck = await checkAttendanceFinalizedForRange(tu, den, {
+            loaiTruc,
+            expandRelatedMonth: tu !== den || Boolean(targetMonth),
+            targetMonth,
+        });
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+            });
+        }
+
         const records = await DiemDanhHS.findAll({
             where: { ngay: { [Op.between]: [tu, den] } },
             attributes: ['ma_hs_id', 'ngay', 'diem_danh_an', 'diem_danh_ngu'],
@@ -895,8 +974,16 @@ router.get('/api/diemdanh/', loginRequired, roleRequired('admin', 'hoc_vu', 'gia
         const curMinutes = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
         const todayVn = vnNow.toISOString().split('T')[0];
         const isCaAn = loaiTrucQuery === 0;
-        const minMinutes = isCaAn ? 675 : 695; // 11:15 hoặc 11:35
-        const maxMinutes = isCaAn ? 705 : 765; // 11:45 hoặc 12:45
+        const timeCfg = await getAttendanceTimeConfig();
+        const ddStartStr = isCaAn ? timeCfg.anStartStr : timeCfg.nguStartStr;
+        const ddEndStr = isCaAn ? timeCfg.anEndStr : timeCfg.nguEndStr;
+        const ddStartMins = isCaAn ? timeCfg.anStartMins : timeCfg.nguStartMins;
+        const ddEndMins = isCaAn ? timeCfg.anEndMins : timeCfg.nguEndMins;
+
+        const minMinutes = isCaAn ? timeCfg.bcAnStartMins : timeCfg.bcNguStartMins;
+        const maxMinutes = isCaAn ? timeCfg.bcAnEndMins : timeCfg.bcNguEndMins;
+        const bcStartStr = isCaAn ? timeCfg.bcAnStartStr : timeCfg.bcNguStartStr;
+        const bcEndStr = isCaAn ? timeCfg.bcAnEndStr : timeCfg.bcNguEndStr;
         let timeState = 'trong_gio';
         if (ngayFilter === todayVn) {
             if (curMinutes < minMinutes) timeState = 'chua_den';
@@ -907,12 +994,6 @@ router.get('/api/diemdanh/', loginRequired, roleRequired('admin', 'hoc_vu', 'gia
         } else {
             timeState = 'chua_den';
         }
-
-        const timeCfg = await getAttendanceTimeConfig();
-        const ddStartStr = isCaAn ? timeCfg.anStartStr : timeCfg.nguStartStr;
-        const ddEndStr = isCaAn ? timeCfg.anEndStr : timeCfg.nguEndStr;
-        const ddStartMins = isCaAn ? timeCfg.anStartMins : timeCfg.nguStartMins;
-        const ddEndMins = isCaAn ? timeCfg.anEndMins : timeCfg.nguEndMins;
 
         return res.json({
             ok: true,
@@ -933,8 +1014,10 @@ router.get('/api/diemdanh/', loginRequired, roleRequired('admin', 'hoc_vu', 'gia
             khung_gio_bao_cao: {
                 state: timeState,
                 is_het_gio: timeState === 'qua_gio',
-                gio_mo: isCaAn ? '11:15' : '11:35',
-                gio_dong: isCaAn ? '11:45' : '12:45'
+                gio_mo: bcStartStr,
+                gio_dong: bcEndStr,
+                start_mins: minMinutes,
+                end_mins: maxMinutes
             }
         });
     } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
@@ -1599,18 +1682,16 @@ router.get('/api/giao-vien/ca-truc-hom-nay', loginRequired, async (req, res) => 
                 order: [['id', 'DESC']]
             });
 
-            // Khung giờ báo cáo quy định:
-            // Ăn: 11h15 (675) -> 12h00 (720)
-            // Ngủ: 11h45 (705) -> 13h00 (780)
-            const bcStartMins = loaiTruc === 0 ? 675 : 705;
-            const bcEndMins = loaiTruc === 0 ? 720 : 780;
-            const bcStartStr = loaiTruc === 0 ? '11:15' : '11:45';
-            const bcEndStr = loaiTruc === 0 ? '12:00' : '13:00';
+            // Khung giờ báo cáo quy định: mở trước khi kết thúc điểm danh 5 phút, kéo dài thêm 5 phút sau khi kết thúc điểm danh
+            const bcStartMins = loaiTruc === 0 ? timeCfg.bcAnStartMins : timeCfg.bcNguStartMins;
+            const bcEndMins = loaiTruc === 0 ? timeCfg.bcAnEndMins : timeCfg.bcNguEndMins;
+            const bcStartStr = loaiTruc === 0 ? timeCfg.bcAnStartStr : timeCfg.bcNguStartStr;
+            const bcEndStr = loaiTruc === 0 ? timeCfg.bcAnEndStr : timeCfg.bcNguEndStr;
 
             let bcTimeState = 'sap_den'; // 'sap_den' | 'dang_dien_ra' | 'da_qua_gio'
             if (targetNgay === vn.todayStr) {
                 if (vn.totalMins < bcStartMins) bcTimeState = 'sap_den';
-                else if (vn.totalMins <= bcEndMins) bcTimeState = 'dang_dien_ra';
+                else if (vn.totalMins < bcEndMins) bcTimeState = 'dang_dien_ra';
                 else bcTimeState = 'da_qua_gio';
             } else if (targetNgay > vn.todayStr) {
                 bcTimeState = 'sap_den';
@@ -1721,10 +1802,18 @@ router.get('/api/giao-vien/ca-truc-hom-nay', loginRequired, async (req, res) => 
                 an_end: timeCfgOut.anEndStr,
                 an_start_mins: timeCfgOut.anStartMins,
                 an_end_mins: timeCfgOut.anEndMins,
+                bc_an_start: timeCfgOut.bcAnStartStr,
+                bc_an_end: timeCfgOut.bcAnEndStr,
+                bc_an_start_mins: timeCfgOut.bcAnStartMins,
+                bc_an_end_mins: timeCfgOut.bcAnEndMins,
                 ngu_start: timeCfgOut.nguStartStr,
                 ngu_end: timeCfgOut.nguEndStr,
                 ngu_start_mins: timeCfgOut.nguStartMins,
                 ngu_end_mins: timeCfgOut.nguEndMins,
+                bc_ngu_start: timeCfgOut.bcNguStartStr,
+                bc_ngu_end: timeCfgOut.bcNguEndStr,
+                bc_ngu_start_mins: timeCfgOut.bcNguStartMins,
+                bc_ngu_end_mins: timeCfgOut.bcNguEndMins,
             },
             assignments: result
         });
@@ -2229,6 +2318,165 @@ router.post('/api/diemdanh/mo-chot/', loginRequired, roleRequired('admin', 'hoc_
         return res.json({
             ok: true,
             message: ma_phong_id ? `Đã mở chốt phòng ${ma_phong_id} thành công` : `Đã mở chốt ca trực ngày ${ngay} thành công`
+        });
+    } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+/** POST /api/diemdanh/xac-nhan-chot-nhanh/ - Xác nhận chốt sổ chính thức cho 1 phòng, toàn ca hoặc khoảng ngày (Dành cho Admin/Quản lý/Học vụ) */
+router.post('/api/diemdanh/xac-nhan-chot-nhanh/', loginRequired, roleRequired('admin', 'hoc_vu', 'quan_ly'), async (req, res) => {
+    try {
+        const { ngay, tu_ngay, den_ngay, loai_truc, ma_phong_id } = req.body;
+        const vn = getVietnamTime();
+        const startDate = tu_ngay || ngay;
+        const endDate = den_ngay || ngay || startDate;
+
+        if (!startDate) {
+            return res.status(400).json({ ok: false, error: 'Thiếu thông tin ngày cần xác nhận chốt' });
+        }
+        if (endDate > vn.todayStr) {
+            return res.status(400).json({ ok: false, error: `Không thể chốt điểm danh cho ngày chưa đến (${endDate}).` });
+        }
+
+        const loaiTrucFilter = (loai_truc === 0 || loai_truc === '0' || loai_truc === 'an')
+            ? 0
+            : ((loai_truc === 1 || loai_truc === '1' || loai_truc === 'ngu') ? 1 : null);
+
+        const pcWhere = {
+            ngay: startDate === endDate ? startDate : { [Op.between]: [startDate, endDate] },
+            xac_nhan_truc: { [Op.ne]: false },
+        };
+        if (loaiTrucFilter !== null) pcWhere.loai_truc = loaiTrucFilter;
+        if (ma_phong_id) pcWhere.ma_phong_id = ma_phong_id;
+
+        const [activePhongs, phanCongs, cauhinhNgays] = await Promise.all([
+            Phong.findAll({ where: { dang_dung: true }, attributes: ['ma_phong'], raw: true }),
+            PhanCongTrucGV.findAll({ where: pcWhere, raw: true }),
+            CauHinhNgay.findAll({
+                where: { ngay: startDate === endDate ? startDate : { [Op.between]: [startDate, endDate] } },
+                raw: true,
+            }),
+        ]);
+        const activePhongSet = new Set(activePhongs.map(p => p.ma_phong));
+        const cauhinhNgayMap = {};
+        cauhinhNgays.forEach(c => { cauhinhNgayMap[c.ngay] = c; });
+
+        const targetPairs = new Map();
+        phanCongs.forEach(pc => {
+            if (!activePhongSet.has(pc.ma_phong_id)) return;
+            if (cauhinhNgayMap[pc.ngay]?.is_nghi) return;
+            if (pc.loai_truc === 0 && Number(pc.nhiem_vu) !== 0) return;
+            const key = `${pc.ngay}_${pc.loai_truc}_${pc.ma_phong_id}`;
+            if (!targetPairs.has(key)) {
+                targetPairs.set(key, { ngay: pc.ngay, loai_truc: pc.loai_truc, ma_phong_id: pc.ma_phong_id });
+            }
+        });
+
+        if (targetPairs.size === 0) {
+            return res.status(400).json({ ok: false, error: 'Không có phòng trực nào cần chốt trong phạm vi đã chọn.' });
+        }
+
+        const userDisplayName = req.user.fullname || req.user.username || 'Quản trị viên';
+        let confirmedCount = 0;
+
+        for (const item of targetPairs.values()) {
+            const { ngay: dNgay, loai_truc: dLoai, ma_phong_id: dPhong } = item;
+            const existingDdp = await DiemDanhPhong.findOne({
+                where: { ngay: dNgay, loai_truc: dLoai, ma_phong_id: dPhong },
+            });
+            const isAlreadyManualChot =
+                existingDdp &&
+                (existingDdp.trang_thai_chot === 'da_chot' || existingDdp.da_diem_danh) &&
+                existingDdp.trang_thai_chot !== 'dang_chot' &&
+                existingDdp.ma_gv_chot_id !== null &&
+                !String(existingDdp.ghi_chu_chot || '').includes('Hệ thống');
+
+            if (isAlreadyManualChot && !ma_phong_id) {
+                continue; // Bỏ qua phòng đã được GV chốt thủ công hợp lệ khi chốt hàng loạt
+            }
+
+            const fieldPhong = dLoai === 0 ? 'ma_phong_an_id' : 'ma_phong_ngu_id';
+            const fieldStatus = dLoai === 0 ? 'diem_danh_an' : 'diem_danh_ngu';
+            const fieldPhuongThuc = dLoai === 0 ? 'phuong_thuc_an' : 'phuong_thuc_ngu';
+            const fieldThoiGian = dLoai === 0 ? 'thoi_gian_diem_danh_an' : 'thoi_gian_diem_danh_ngu';
+
+            const dbStudents = await HocSinh.findAll({
+                where: {
+                    [fieldPhong]: dPhong,
+                    [Op.or]: [{ dang_hoc: true }, { ngay_rut: { [Op.gt]: dNgay } }],
+                },
+                attributes: ['id', 'ho_ten', 'lop', 'dang_hoc', 'ngay_vao', 'ngay_rut'],
+                raw: true,
+            });
+
+            const validStudents = dbStudents.filter(hs => {
+                if (hs.ngay_vao && hs.ngay_vao > dNgay) return false;
+                if (hs.ngay_rut && hs.ngay_rut <= dNgay) return false;
+                if (!hs.dang_hoc && (!hs.ngay_rut || hs.ngay_rut <= dNgay)) return false;
+                return isHsAllowed(hs, cauhinhNgayMap[dNgay] || null);
+            });
+
+            if (validStudents.length > 0) {
+                const existingDD = await DiemDanhHS.findAll({
+                    where: { ngay: dNgay, ma_hs_id: { [Op.in]: validStudents.map(s => s.id) } },
+                    raw: true,
+                });
+                const exMap = {};
+                existingDD.forEach(d => { exMap[d.ma_hs_id] = d; });
+
+                const draft = await DiemDanhDraft.findOne({
+                    where: { ngay: dNgay, loai_truc: dLoai, ma_phong_id: dPhong },
+                    raw: true,
+                });
+                const drMap = {};
+                if (draft && Array.isArray(draft.danh_sach_hs)) {
+                    draft.danh_sach_hs.forEach(x => { if (x && x.id !== undefined) drMap[x.id] = x; });
+                }
+
+                const toUpsert = [];
+                for (const hs of validStudents) {
+                    const ex = exMap[hs.id];
+                    if (ex && ex[fieldStatus] !== null && ex[fieldStatus] !== undefined) {
+                        continue; // Giữ nguyên kết quả điểm danh đã có
+                    }
+                    const dr = drMap[hs.id];
+                    const st = (dr && dr.status !== null && dr.status !== undefined) ? dr.status : 0; // Mặc định Có mặt (0) khi Admin xác nhận chốt nhanh nếu chưa tích vắng
+                    toUpsert.push({
+                        ma_hs_id: hs.id,
+                        ngay: dNgay,
+                        [fieldPhong]: dPhong,
+                        [fieldStatus]: st,
+                        [fieldPhuongThuc]: dr?.phuong_thuc || 'xac_nhan_chot',
+                        [fieldThoiGian]: new Date(),
+                        nguoi_diem_danh_id: req.user.id,
+                        ghi_chu: dr?.ghi_chu || null,
+                    });
+                }
+                if (toUpsert.length > 0) {
+                    await DiemDanhHS.bulkCreate(toUpsert, {
+                        updateOnDuplicate: [fieldStatus, fieldPhuongThuc, fieldThoiGian, 'nguoi_diem_danh_id', 'ghi_chu', fieldPhong],
+                    });
+                }
+            }
+
+            await DiemDanhPhong.upsert({
+                ma_phong_id: dPhong,
+                ngay: dNgay,
+                loai_truc: dLoai,
+                da_diem_danh: true,
+                thoi_gian: new Date(),
+                trang_thai_chot: 'da_chot',
+                ma_gv_chot_id: req.user.id,
+                ghi_chu_chot: `Xác nhận chốt sổ chính thức bởi ${userDisplayName}`,
+            });
+            confirmedCount++;
+        }
+
+        return res.json({
+            ok: true,
+            confirmed_count: confirmedCount,
+            message: `Đã xác nhận chốt sổ chính thức cho ${confirmedCount} lượt phòng thành công!`,
         });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
@@ -3197,6 +3445,26 @@ router.get('/api/baocao/diemdanh/', loginRequired, async (req, res) => {
             end = getLastDayYMD(year, month);
         }
 
+        // Ràng buộc: Chưa chốt điểm danh đầy đủ (kể cả hệ thống tự chốt) thì không được thống kê học sinh
+        const targetMonth = (!tu_ngay && !den_ngay && (thang || nam))
+            ? { year: parseInt(nam || new Date().getFullYear(), 10), month: parseInt(thang || (new Date().getMonth() + 1), 10) }
+            : null;
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            expandRelatedMonth: true,
+            targetMonth,
+        });
+        if (!chotCheck.ok) {
+            return res.json({
+                ok: true,
+                chua_chot_error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+                data: [],
+                tu_ngay: start,
+                den_ngay: end,
+                thang: `${start.slice(0, 7)}`,
+            });
+        }
+
         const hsWhere = { dang_hoc: true };
         if (lop) hsWhere.lop = lop;
 
@@ -3261,6 +3529,33 @@ router.get('/api/baocao/hs-vang-ngay/', loginRequired, async (req, res) => {
     try {
         const { ngay, loai = 'all', lop } = req.query;
         const targetDate = ngay || new Date().toISOString().split('T')[0];
+
+        const loaiTrucFilter = loai === 'an' ? 0 : (loai === 'ngu' ? 1 : null);
+        const chotCheck = await checkAttendanceFinalizedForRange(targetDate, targetDate, {
+            loaiTruc: loaiTrucFilter,
+            expandRelatedMonth: false,
+        });
+        if (!chotCheck.ok) {
+            const cauhinh = await CauHinhHeThong.findByPk(1);
+            return res.json({
+                ok: true,
+                chua_chot_error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+                ngay: targetDate,
+                loai,
+                lop: lop || null,
+                nam_hoc: cauhinh?.nam_hoc || '2026-2027',
+                ten_truong: cauhinh?.ten_truong || 'LÊ THỊ HỒNG GẤM',
+                nguoi_phu_trach: cauhinh?.nguoi_phu_trach || 'Vũ Quốc Phong',
+                tong_hs: 0,
+                tong_vang_an: 0,
+                tong_phep_an: 0,
+                tong_vang_ngu: 0,
+                tong_phep_ngu: 0,
+                so_luong_loc: 0,
+                danh_sach: [],
+            });
+        }
 
         // 1. Lọc danh sách học sinh đang học
         const hsWhere = { dang_hoc: true };
@@ -3373,7 +3668,19 @@ router.get('/api/baocao/export-an/', loginRequired, async (req, res) => {
         const start = `${year}-${String(month).padStart(2, '0')}-01`;
         const end = getLastDayYMD(year, month);
 
-        // 1. Lấy các ngày thực sự có bán trú (ăn) trong tháng từ PhanCongTrucGV
+        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được xuất danh sách học sinh
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            loaiTruc: 0,
+            expandRelatedMonth: true,
+            targetMonth: { year, month },
+        });
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+            });
+        }
         const phanCongRecords = await PhanCongTrucGV.findAll({
             where: { ngay: { [Op.between]: [start, end] }, loai_truc: 0 },
             attributes: [[sequelize.fn('DISTINCT', sequelize.col('ngay')), 'ngay']],
@@ -3513,6 +3820,20 @@ router.get('/api/baocao/export-ngu/', loginRequired, async (req, res) => {
         const start = `${year}-${String(month).padStart(2, '0')}-01`;
         const end = getLastDayYMD(year, month);
 
+        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được xuất danh sách học sinh
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            loaiTruc: 1,
+            expandRelatedMonth: true,
+            targetMonth: { year, month },
+        });
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+            });
+        }
+
         // 1. Các ngày có bán trú (ngủ) từ PhanCongTrucGV
         const phanCongRecords = await PhanCongTrucGV.findAll({
             where: { ngay: { [Op.between]: [start, end] }, loai_truc: 1 },
@@ -3647,6 +3968,35 @@ router.get('/api/baocao/tong-hop-lop/', loginRequired, roleRequired('admin', 'qu
         const month = parseInt(thang) || (new Date().getMonth() + 1);
         const start = tu_ngay || `${year}-${String(month).padStart(2, '0')}-01`;
         const end = den_ngay || getLastDayYMD(year, month);
+
+        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được thống kê / tính tiền học sinh
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            expandRelatedMonth: true,
+            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
+        });
+        if (!chotCheck.ok) {
+            const [cauhinh] = await CauHinhHeThong.findOrCreate({
+                where: { id: 1 },
+                defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Người phụ trách', tien_an: 38000 }
+            });
+            return res.json({
+                ok: true,
+                chua_chot_error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+                so_thang: month,
+                so_nam: year,
+                dot: dot || null,
+                tu_ngay: start,
+                den_ngay: end,
+                tong_buoi_an: 0,
+                tong_buoi_ngu: 0,
+                gia_an: cauhinh?.tien_an || 38000,
+                gia_ngu: 0,
+                nam_hoc: cauhinh.nam_hoc,
+                nguoi_phu_trach: cauhinh.nguoi_phu_trach,
+                data: [],
+            });
+        }
 
         // 1. Ngày bán trú ăn & ngủ
         const [pcAn, pcNgu] = await Promise.all([
@@ -3850,6 +4200,44 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
         const end = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
             ? den_ngay
             : `${year}-${pMonth}-${String(lastDayNum).padStart(2, '0')}`;
+
+        // Ràng buộc: Chưa chốt điểm danh (hệ thống tự chốt tính là chưa chốt) thì không được thống kê / tính tiền suất ăn tháng
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            loaiTruc: 0,
+            expandRelatedMonth: true,
+            targetMonth: { year, month },
+        });
+        if (!chotCheck.ok) {
+            const [cauhinh] = await CauHinhHeThong.findOrCreate({
+                where: { id: 1 },
+                defaults: { nam_hoc: '2026-2027', ten_truong: 'TRƯỜNG THPT LÊ THI HỒNG GẤM', nguoi_phu_trach: 'Mai Quỳnh Châu' }
+            });
+            const rawTen = cauhinh.ten_truong || 'LÊ THỊ HỒNG GẤM';
+            const formattedTenTruong = (rawTen.includes('TRƯỜNG') || rawTen.includes('TRUNG TÂM'))
+                ? rawTen
+                : `TRƯỜNG THPT ${rawTen}`;
+            return res.json({
+                ok: true,
+                chua_chot_error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+                thang: month,
+                nam: year,
+                thang_str: `${String(month).padStart(2, '0')}/${year}`,
+                tu_ngay: start,
+                den_ngay: end,
+                nam_hoc: cauhinh.nam_hoc || '2026-2027',
+                so_gd: 'SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH',
+                ten_truong: formattedTenTruong,
+                bo_phan: 'BỘ PHẬN BÁN TRÚ',
+                nguoi_lap_bang: 'Mai Quỳnh Châu',
+                dai_dien_cong_ty: 'Lê Thị Ngọc Bích',
+                giam_doc: 'Vũ Quốc Phong',
+                dia_danh: 'Thành phố Hồ Chí Minh',
+                days: [],
+                tong_suat_an: 0,
+                tong_phep: 0,
+            });
+        }
 
         // 1. Lấy các ngày có bán trú trong khoảng [start, end] từ PhanCongTrucGV (loai_truc: 0) và DiemDanhHS (diem_danh_an)
         const [pcAn, ddDates, cauhinhNgayList] = await Promise.all([
@@ -4664,6 +5052,15 @@ router.get('/api/baocao/ky-truc/:id/preview-chot', loginRequired, roleRequired('
             return res.status(400).json({ ok: false, error: `Từ ngày (${tu_ngay}) không được lớn hơn Đến ngày (${den_ngay})` });
         }
 
+        const chotCheck = await checkAttendanceFinalizedForRange(tu_ngay, den_ngay, { expandRelatedMonth: true });
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+            });
+        }
+
         const calc = await calculateTeacherDutySalary(tu_ngay, den_ngay);
 
         return res.json({
@@ -4700,6 +5097,15 @@ router.post('/api/baocao/ky-truc/:id/chot', loginRequired, roleRequired('admin',
         }
         if (den_ngay < tuNgayChot) {
             return res.status(400).json({ ok: false, error: `Ngày kết thúc (${den_ngay}) không được trước ngày bắt đầu (${tuNgayChot})` });
+        }
+
+        const chotCheck = await checkAttendanceFinalizedForRange(tuNgayChot, den_ngay, { expandRelatedMonth: true });
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+            });
         }
 
         // Chặn chồng lấn với các kỳ khác đã chốt
@@ -6562,20 +6968,19 @@ router.get('/api/baocaotruc/lay-thong-tin-tu-dong', loginRequired, async (req, r
 
         const finalPhep = existingReport?.so_hs_phep !== undefined ? existingReport.so_hs_phep : countPhep;
 
-        // 5. Kiểm tra điều kiện điểm danh xong & Khung giờ quy định
-        // Báo cáo Ăn: 11h15 (675) đến 11h45 (705)
-        // Báo cáo Ngủ: 11h35 (695) đến 12h45 (765)
+        // 5. Kiểm tra điều kiện điểm danh xong & Khung giờ quy định (mở trước khi kết thúc điểm danh 5 phút, kéo dài thêm 5 phút)
         const vnNow = new Date(Date.now() + 7 * 3600 * 1000);
         const curMinutes = vnNow.getUTCHours() * 60 + vnNow.getUTCMinutes();
         const curHourStr = String(vnNow.getUTCHours()).padStart(2, '0') + ':' + String(vnNow.getUTCMinutes()).padStart(2, '0');
         const todayVn = vnNow.toISOString().split('T')[0];
         const isToday = targetNgay === todayVn;
 
+        const timeCfg = await getAttendanceTimeConfig();
         const isCaAn = loaiTruc === 0 || loaiTruc === 2;
-        const minMinutes = isCaAn ? 675 : 695; // 11:15 hoặc 11:35
-        const maxMinutes = isCaAn ? 705 : 765; // 11:45 hoặc 12:45
-        const gioMoCua = isCaAn ? '11:15' : '11:35';
-        const gioDongCua = isCaAn ? '11:45' : '12:45';
+        const minMinutes = isCaAn ? timeCfg.bcAnStartMins : timeCfg.bcNguStartMins;
+        const maxMinutes = isCaAn ? timeCfg.bcAnEndMins : timeCfg.bcNguEndMins;
+        const gioMoCua = isCaAn ? timeCfg.bcAnStartStr : timeCfg.bcNguStartStr;
+        const gioDongCua = isCaAn ? timeCfg.bcAnEndStr : timeCfg.bcNguEndStr;
 
         let timeState = 'trong_gio'; // 'chua_den' | 'trong_gio' | 'qua_gio'
         let timeMessage = '';
@@ -6781,11 +7186,14 @@ router.post('/api/baocaotruc/gui-bao-cao', loginRequired, async (req, res) => {
                 });
             }
 
+            const timeCfg = await getAttendanceTimeConfig();
             const isCaAn = loaiTruc === 0 || loaiTruc === 2;
-            const minMinutes = isCaAn ? 675 : 695; // 11h15 hoặc 11h35
-            const maxMinutes = isCaAn ? 705 : 765; // 11h45 hoặc 12h45
-            const timeRangeText = isCaAn ? '11h15 đến 11h45' : '11h35 đến 12h45';
-            const timeEndText = isCaAn ? '11h45' : '12h45';
+            const minMinutes = isCaAn ? timeCfg.bcAnStartMins : timeCfg.bcNguStartMins;
+            const maxMinutes = isCaAn ? timeCfg.bcAnEndMins : timeCfg.bcNguEndMins;
+            const gioMoStr = isCaAn ? timeCfg.bcAnStartStr : timeCfg.bcNguStartStr;
+            const gioDongStr = isCaAn ? timeCfg.bcAnEndStr : timeCfg.bcNguEndStr;
+            const timeRangeText = `${gioMoStr} đến ${gioDongStr}`;
+            const timeEndText = gioDongStr;
 
             if (curMinutes < minMinutes) {
                 return res.status(400).json({
@@ -6973,6 +7381,36 @@ router.get('/api/taichinh/so-thu-tien/', loginRequired, roleRequired('admin', 'q
                 }
             });
             if (lockedDot) isKhoa = true;
+        }
+
+        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được tính tiền / thu tiền học sinh
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            expandRelatedMonth: true,
+            targetMonth: (!dot && thang) ? { year: currentYear, month: parseInt(thang, 10) } : null,
+        });
+        if (!chotCheck.ok) {
+            return res.json({
+                ok: true,
+                chua_chot_error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
+                dot: dot ? parseInt(dot, 10) : null,
+                thang: thang ? parseInt(thang, 10) : null,
+                nam: currentYear,
+                tu_ngay: start,
+                den_ngay: end,
+                is_khoa: isKhoa,
+                dot_label: dotObj?.label || `Tháng ${thang}/${currentYear}`,
+                summary: {
+                    tong_hs: 0,
+                    tong_phai_thu: 0,
+                    tong_da_thu: 0,
+                    tong_mien_giam: 0,
+                    tong_con_lai: 0,
+                    so_hs_da_thu: 0,
+                    so_hs_chua_thu: 0,
+                },
+                data: [],
+            });
         }
 
         // Lấy danh sách ngày có ca ăn bán trú
@@ -7178,12 +7616,29 @@ router.post('/api/taichinh/thu-tien/', loginRequired, roleRequired('admin', 'qua
         const dotNum = dot ? parseInt(dot, 10) : null;
         const thangNum = thang ? parseInt(thang, 10) : null;
 
-        // Kiểm tra khóa sổ đợt
+        // Kiểm tra khóa sổ đợt & kiểm tra chốt điểm danh
+        let checkStart, checkEnd;
         if (dotNum) {
             const dotObj = await CauHinhDotThanhToan.findOne({ where: { dot: dotNum } });
             if (dotObj && dotObj.is_khoa) {
                 return res.status(403).json({ ok: false, error: `Đợt thanh toán "${dotObj.label}" đã bị khóa sổ. Không thể thu tiền hoặc cập nhật.` });
             }
+            if (dotObj) {
+                checkStart = dotObj.tu_ngay;
+                checkEnd = dotObj.den_ngay;
+            }
+        }
+        if (!checkStart || !checkEnd) {
+            const m = thangNum || (new Date().getMonth() + 1);
+            checkStart = `${currentYear}-${String(m).padStart(2, '0')}-01`;
+            checkEnd = getLastDayYMD(currentYear, m);
+        }
+        const chotCheck = await checkAttendanceFinalizedForRange(checkStart, checkEnd, {
+            expandRelatedMonth: true,
+            targetMonth: (!dotNum && thangNum) ? { year: currentYear, month: thangNum } : null,
+        });
+        if (!chotCheck.ok) {
+            return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
         }
 
         let record = await ThuTienBanTru.findOne({
@@ -7339,6 +7794,14 @@ router.post('/api/taichinh/dong-bo-phai-thu/', loginRequired, roleRequired('admi
             end = getLastDayYMD(currentYear, m);
         }
 
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
+            expandRelatedMonth: true,
+            targetMonth: (!dotNum && thangNum) ? { year: currentYear, month: thangNum } : null,
+        });
+        if (!chotCheck.ok) {
+            return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
+        }
+
         // Lấy ngày bán trú ăn
         const pcAn = await PhanCongTrucGV.findAll({
             where: { ngay: { [Op.between]: [start, end] }, loai_truc: 0 },
@@ -7435,6 +7898,259 @@ router.post('/api/taichinh/dong-bo-phai-thu/', loginRequired, roleRequired('admi
 
         return res.json({ ok: true, message: `Đồng bộ thành công ${updatedCount} học sinh`, updatedCount });
     } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+/**
+ * GET /api/baocao/thong-ke-si-so-thang/?nam_hoc=2026-2027&thang=10&nam=2026
+ * Thống kê sĩ số học sinh bán trú từng tháng theo từng lớp và khối (chốt tính vào ngày cuối tháng).
+ */
+router.get('/api/baocao/thong-ke-si-so-thang/', loginRequired, async (req, res) => {
+    try {
+        const [cauhinh] = await CauHinhHeThong.findOrCreate({
+            where: { id: 1 },
+            defaults: { nam_hoc: '2026-2027', ten_truong: 'TRƯỜNG THPT LÊ THỊ HỒNG GẤM', nguoi_phu_trach: 'Vũ Quốc Phong' }
+        });
+
+        const namHocStr = req.query.nam_hoc || cauhinh?.nam_hoc || '2026-2027';
+        const partsNh = String(namHocStr).split('-').map(s => parseInt(s.trim(), 10));
+        const startYear = (!isNaN(partsNh[0]) && partsNh[0] > 2000) ? partsNh[0] : 2026;
+        const endYear = (!isNaN(partsNh[1]) && partsNh[1] > 2000) ? partsNh[1] : (startYear + 1);
+
+        const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+        const [todayY, todayM] = todayVN.split('-').map(Number);
+
+        const selectedMonth = parseInt(req.query.thang, 10) || (todayM >= 9 || todayM <= 6 ? todayM : 10);
+        const selectedYear = parseInt(req.query.nam, 10) || (selectedMonth >= 8 ? startYear : endYear);
+
+        // Danh sách 10 tháng trong năm học (Tháng 9 -> Tháng 6)
+        const schoolMonths = [
+            { month: 9, year: startYear },
+            { month: 10, year: startYear },
+            { month: 11, year: startYear },
+            { month: 12, year: startYear },
+            { month: 1, year: endYear },
+            { month: 2, year: endYear },
+            { month: 3, year: endYear },
+            { month: 4, year: endYear },
+            { month: 5, year: endYear },
+            { month: 6, year: endYear },
+        ].map(item => {
+            const mStr = String(item.month).padStart(2, '0');
+            const firstDay = `${item.year}-${mStr}-01`;
+            const lastDay = getLastDayYMD(item.year, item.month);
+            const [, , lastD] = lastDay.split('-');
+            return {
+                key: `${item.year}-${mStr}`,
+                month: item.month,
+                year: item.year,
+                label: `Tháng ${item.month}/${item.year}`,
+                short_label: `T${item.month}/${String(item.year).slice(-2)}`,
+                first_day: firstDay,
+                last_day: lastDay,
+                last_day_dmy: `${lastD}/${mStr}/${item.year}`,
+                last_day_short: `${lastD}/${mStr}`,
+                is_future: firstDay > todayVN,
+                is_current: todayVN >= firstDay && todayVN <= lastDay,
+            };
+        });
+
+        const selectedMonthKey = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
+        let activeMonthMeta = schoolMonths.find(m => m.key === selectedMonthKey);
+        if (!activeMonthMeta) {
+            const mStr = String(selectedMonth).padStart(2, '0');
+            const firstDay = `${selectedYear}-${mStr}-01`;
+            const lastDay = getLastDayYMD(selectedYear, selectedMonth);
+            const [, , lastD] = lastDay.split('-');
+            activeMonthMeta = {
+                key: selectedMonthKey,
+                month: selectedMonth,
+                year: selectedYear,
+                label: `Tháng ${selectedMonth}/${selectedYear}`,
+                short_label: `T${selectedMonth}/${String(selectedYear).slice(-2)}`,
+                first_day: firstDay,
+                last_day: lastDay,
+                last_day_dmy: `${lastD}/${mStr}/${selectedYear}`,
+                last_day_short: `${lastD}/${mStr}`,
+                is_future: firstDay > todayVN,
+                is_current: todayVN >= firstDay && todayVN <= lastDay,
+            };
+        }
+
+        // Lấy toàn bộ học sinh
+        const allHs = await HocSinh.findAll({
+            attributes: ['id', 'ho_ten', 'lop', 'gioi_tinh', 'dang_hoc', 'ngay_vao', 'ngay_rut', 'ma_phong_an_id', 'ma_phong_ngu_id'],
+            order: [['lop', 'ASC'], ['ho_ten', 'ASC']],
+            raw: true,
+        });
+
+        // Hàm kiểm tra học sinh có đang học bán trú tại ngày targetYMD (tính vào ngày cuối tháng)
+        // Quy tắc:
+        // - Đã vào học trước hoặc trong ngày targetYMD (ngay_vao <= targetYMD)
+        // - Chưa rút bán trú tính đến hết ngày targetYMD (ngay_rut == null hoặc ngay_rut > targetYMD)
+        // - Đang học hoặc rút sau ngày targetYMD
+        const isEnrolledAtDate = (h, targetYMD) => {
+            if (h.ngay_vao && h.ngay_vao > targetYMD) return false;
+            if (h.ngay_rut && h.ngay_rut <= targetYMD) return false;
+            if (!h.dang_hoc && (!h.ngay_rut || h.ngay_rut <= targetYMD)) return false;
+            return true;
+        };
+
+        // Sắp xếp tên lớp tự nhiên (10A1, 10A2, ..., 10A10, 11A1...)
+        const naturalClassSort = (a, b) => {
+            const ma = String(a || '').match(/^(\d+)([A-Za-z]+)(\d+)$/);
+            const mb = String(b || '').match(/^(\d+)([A-Za-z]+)(\d+)$/);
+            if (ma && mb) {
+                const kDiff = parseInt(ma[1], 10) - parseInt(mb[1], 10);
+                if (kDiff !== 0) return kDiff;
+                const cDiff = ma[2].localeCompare(mb[2]);
+                if (cDiff !== 0) return cDiff;
+                return parseInt(ma[3], 10) - parseInt(mb[3], 10);
+            }
+            return String(a || '').localeCompare(String(b || ''), 'vi', { numeric: true });
+        };
+
+        const classSet = new Set();
+        allHs.forEach(h => {
+            if (h.lop && String(h.lop).trim()) classSet.add(String(h.lop).trim());
+        });
+        const sortedClasses = Array.from(classSet).sort(naturalClassSort);
+
+        const hsByClass = {};
+        sortedClasses.forEach(c => { hsByClass[c] = []; });
+        allHs.forEach(h => {
+            const c = String(h.lop || '').trim();
+            if (c && hsByClass[c]) hsByClass[c].push(h);
+        });
+
+        const firstDaySelected = activeMonthMeta.first_day;
+        const lastDaySelected = activeMonthMeta.last_day;
+
+        const classesData = sortedClasses.map((lop, idx) => {
+            const list = hsByClass[lop] || [];
+            const khoiMatch = lop.match(/^(10|11|12)/);
+            const khoi = khoiMatch ? parseInt(khoiMatch[1], 10) : 0;
+
+            // 1. Sĩ số từng tháng trong cả năm học (tính vào ngày cuối tháng)
+            const by_month = {};
+            schoolMonths.forEach(m => {
+                const enrolledInM = list.filter(h => isEnrolledAtDate(h, m.last_day));
+                by_month[m.key] = {
+                    cuoi_thang: enrolledInM.length,
+                    nam: enrolledInM.filter(h => h.gioi_tinh === 0).length,
+                    nu: enrolledInM.filter(h => h.gioi_tinh !== 0).length,
+                };
+            });
+
+            // 2. Chi tiết tháng đang chọn (tính vào ngày cuối tháng lastDaySelected)
+            const dauThangList = list.filter(h => isEnrolledAtDate(h, firstDaySelected));
+            const cuoiThangList = list.filter(h => isEnrolledAtDate(h, lastDaySelected));
+            const vaoMoiList = list.filter(h => h.ngay_vao && h.ngay_vao > firstDaySelected && h.ngay_vao <= lastDaySelected);
+            const rutBtList = list.filter(h => h.ngay_rut && h.ngay_rut >= firstDaySelected && h.ngay_rut <= lastDaySelected);
+
+            const namCount = cuoiThangList.filter(h => h.gioi_tinh === 0).length;
+            const nuCount = cuoiThangList.filter(h => h.gioi_tinh !== 0).length;
+            const coAnCount = cuoiThangList.filter(h => Boolean(h.ma_phong_an_id)).length;
+            const coNguCount = cuoiThangList.filter(h => Boolean(h.ma_phong_ngu_id)).length;
+
+            return {
+                stt: idx + 1,
+                lop,
+                khoi,
+                dau_thang: dauThangList.length,
+                vao_moi: vaoMoiList.length,
+                rut_bt: rutBtList.length,
+                bien_dong: cuoiThangList.length - dauThangList.length,
+                nam: namCount,
+                nu: nuCount,
+                co_an: coAnCount,
+                co_ngu: coNguCount,
+                cuoi_thang: cuoiThangList.length,
+                by_month,
+                hoc_sinh_cuoi_thang: cuoiThangList.map((h, i) => ({
+                    stt: i + 1,
+                    id: h.id,
+                    ho_ten: h.ho_ten,
+                    lop: h.lop,
+                    gioi_tinh: h.gioi_tinh === 0 ? 'Nam' : 'Nữ',
+                    phong_an: h.ma_phong_an_id || '',
+                    phong_ngu: h.ma_phong_ngu_id || '',
+                    ngay_vao: h.ngay_vao,
+                    ngay_rut: h.ngay_rut,
+                })),
+                hoc_sinh_vao_moi: vaoMoiList.map(h => ({
+                    id: h.id,
+                    ho_ten: h.ho_ten,
+                    lop: h.lop,
+                    ngay_vao: h.ngay_vao,
+                })),
+                hoc_sinh_rut_bt: rutBtList.map(h => ({
+                    id: h.id,
+                    ho_ten: h.ho_ten,
+                    lop: h.lop,
+                    ngay_rut: h.ngay_rut,
+                })),
+            };
+        });
+
+        // Tổng hợp theo Khối (Khối 10, Khối 11, Khối 12) và Toàn trường
+        const buildGroupSummary = (label, khoiFilter = null) => {
+            const rows = khoiFilter ? classesData.filter(r => r.khoi === khoiFilter) : classesData;
+            const by_month = {};
+            schoolMonths.forEach(m => {
+                by_month[m.key] = {
+                    cuoi_thang: rows.reduce((s, r) => s + (r.by_month[m.key]?.cuoi_thang || 0), 0),
+                    nam: rows.reduce((s, r) => s + (r.by_month[m.key]?.nam || 0), 0),
+                    nu: rows.reduce((s, r) => s + (r.by_month[m.key]?.nu || 0), 0),
+                };
+            });
+            return {
+                label,
+                khoi: khoiFilter,
+                so_lop: rows.length,
+                dau_thang: rows.reduce((s, r) => s + r.dau_thang, 0),
+                vao_moi: rows.reduce((s, r) => s + r.vao_moi, 0),
+                rut_bt: rows.reduce((s, r) => s + r.rut_bt, 0),
+                bien_dong: rows.reduce((s, r) => s + r.bien_dong, 0),
+                nam: rows.reduce((s, r) => s + r.nam, 0),
+                nu: rows.reduce((s, r) => s + r.nu, 0),
+                co_an: rows.reduce((s, r) => s + r.co_an, 0),
+                co_ngu: rows.reduce((s, r) => s + r.co_ngu, 0),
+                cuoi_thang: rows.reduce((s, r) => s + r.cuoi_thang, 0),
+                by_month,
+            };
+        };
+
+        const khoiSummaries = [10, 11, 12].map(k => buildGroupSummary(`Khối ${k}`, k));
+        const totalSummary = buildGroupSummary('TOÀN TRƯỜNG', null);
+
+        // Kiểm tra trạng thái chốt điểm danh của tháng đang chọn
+        const chotCheck = await checkAttendanceFinalizedForRange(activeMonthMeta.first_day, activeMonthMeta.last_day, {
+            expandRelatedMonth: true,
+            targetMonth: { year: activeMonthMeta.year, month: activeMonthMeta.month },
+        });
+
+        return res.json({
+            ok: true,
+            nam_hoc: namHocStr,
+            ten_truong: cauhinh?.ten_truong || 'TRƯỜNG THPT LÊ THỊ HỒNG GẤM',
+            nguoi_phu_trach: cauhinh?.nguoi_phu_trach || 'Vũ Quốc Phong',
+            selected_month: activeMonthMeta,
+            months_meta: schoolMonths,
+            classes: classesData,
+            khoi_summaries: khoiSummaries,
+            total_summary: totalSummary,
+            chot_status: {
+                is_finalized: chotCheck.ok,
+                unfinalized_count: chotCheck.unfinalized_count || 0,
+                unfinalized_days_count: chotCheck.unfinalized_days_count || 0,
+                error_message: chotCheck.error_message,
+                summary_by_date: chotCheck.summary_by_date || [],
+            },
+        });
+    } catch (err) {
+        console.error('Error thong-ke-si-so-thang:', err);
         return res.status(500).json({ ok: false, error: err.message });
     }
 });
