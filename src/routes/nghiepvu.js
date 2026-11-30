@@ -13,6 +13,7 @@ const {
     checkTeacherDutyForWeek,
     getMondayOfWeekStr,
 } = require('../utils/teacherDuty');
+const { resolveSchoolInfoForDate } = require('../utils/schoolInfo');
 const { loginRequired, attachUser, roleRequired } = require('../middleware/auth');
 const {
     phanCongLichKhung,
@@ -3574,6 +3575,7 @@ router.get('/api/baocao/hs-vang-ngay/', loginRequired, async (req, res) => {
         });
         if (!chotCheck.ok) {
             const cauhinh = await CauHinhHeThong.findByPk(1);
+            const schoolInfo = resolveSchoolInfoForDate(cauhinh, targetDate);
             return res.json({
                 ok: true,
                 chua_chot_error: chotCheck.error_message,
@@ -3581,9 +3583,11 @@ router.get('/api/baocao/hs-vang-ngay/', loginRequired, async (req, res) => {
                 ngay: targetDate,
                 loai,
                 lop: lop || null,
-                nam_hoc: cauhinh?.nam_hoc || '2026-2027',
-                ten_truong: cauhinh?.ten_truong || 'LÊ THỊ HỒNG GẤM',
-                nguoi_phu_trach: cauhinh?.nguoi_phu_trach || 'Vũ Quốc Phong',
+                nam_hoc: schoolInfo.nam_hoc,
+                ten_truong: schoolInfo.ten_truong_upper,
+                chuc_vu_ky: schoolInfo.chuc_vu_ky_upper,
+                nguoi_phu_trach: schoolInfo.nguoi_ky,
+                is_new_period: schoolInfo.is_new_period,
                 tong_hs: 0,
                 tong_vang_an: 0,
                 tong_phep_an: 0,
@@ -3674,15 +3678,18 @@ router.get('/api/baocao/hs-vang-ngay/', loginRequired, async (req, res) => {
 
         // 4. Lấy cấu hình hệ thống
         const cauhinh = await CauHinhHeThong.findByPk(1);
+        const schoolInfo = resolveSchoolInfoForDate(cauhinh, targetDate);
 
         return res.json({
             ok: true,
             ngay: targetDate,
             loai,
             lop: lop || null,
-            nam_hoc: cauhinh?.nam_hoc || '2026-2027',
-            ten_truong: cauhinh?.ten_truong || 'LÊ THỊ HỒNG GẤM',
-            nguoi_phu_trach: cauhinh?.nguoi_phu_trach || 'Vũ Quốc Phong',
+            nam_hoc: schoolInfo.nam_hoc,
+            ten_truong: schoolInfo.ten_truong_upper,
+            chuc_vu_ky: schoolInfo.chuc_vu_ky_upper,
+            nguoi_phu_trach: schoolInfo.nguoi_ky,
+            is_new_period: schoolInfo.is_new_period,
             tong_hs: hsIds.length,
             tong_vang_an,
             tong_phep_an,
@@ -3829,8 +3836,9 @@ router.get('/api/baocao/export-an/', loginRequired, async (req, res) => {
         // 6. Lấy cấu hình hệ thống
         const [cauhinh] = await CauHinhHeThong.findOrCreate({
             where: { id: 1 },
-            defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Người phụ trách' }
+            defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Vũ Quốc Phong' }
         });
+        const schoolInfoAn = resolveSchoolInfoForDate(cauhinh, end);
 
         return res.json({
             ok: true,
@@ -3842,8 +3850,11 @@ router.get('/api/baocao/export-an/', loginRequired, async (req, res) => {
             phong_list: phongList.filter(p => dataByPhong[p.ma_phong] && dataByPhong[p.ma_phong].length > 0).map(p => p.ma_phong),
             data: dataByPhong,
             ngay_dac_biet_map: ngayDacBietMapAn,   // { 'YYYY-MM-DD': { lop_ap_dung, hs_loai_tru } }
-            nam_hoc: cauhinh.nam_hoc,
-            nguoi_phu_trach: cauhinh.nguoi_phu_trach,
+            nam_hoc: schoolInfoAn.nam_hoc,
+            ten_truong: schoolInfoAn.ten_truong_upper,
+            chuc_vu_ky: schoolInfoAn.chuc_vu_ky_upper,
+            nguoi_phu_trach: schoolInfoAn.nguoi_ky,
+            is_new_period: schoolInfoAn.is_new_period,
         });
     } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
 });
@@ -3975,8 +3986,9 @@ router.get('/api/baocao/export-ngu/', loginRequired, async (req, res) => {
         // 6. Cấu hình hệ thống
         const [cauhinh] = await CauHinhHeThong.findOrCreate({
             where: { id: 1 },
-            defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Người phụ trách' }
+            defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Vũ Quốc Phong' }
         });
+        const schoolInfoNgu = resolveSchoolInfoForDate(cauhinh, end);
 
         return res.json({
             ok: true,
@@ -3987,8 +3999,11 @@ router.get('/api/baocao/export-ngu/', loginRequired, async (req, res) => {
             phong_list: phongList.filter(p => dataByPhong[p.ma_phong] && dataByPhong[p.ma_phong].length > 0).map(p => p.ma_phong),
             data: dataByPhong,
             ngay_dac_biet_map: ngayDacBietMapNgu,   // { 'YYYY-MM-DD': { lop_ap_dung, hs_loai_tru } }
-            nam_hoc: cauhinh.nam_hoc,
-            nguoi_phu_trach: cauhinh.nguoi_phu_trach,
+            nam_hoc: schoolInfoNgu.nam_hoc,
+            ten_truong: schoolInfoNgu.ten_truong_upper,
+            chuc_vu_ky: schoolInfoNgu.chuc_vu_ky_upper,
+            nguoi_phu_trach: schoolInfoNgu.nguoi_ky,
+            is_new_period: schoolInfoNgu.is_new_period,
         });
     } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
 });
@@ -4014,8 +4029,9 @@ router.get('/api/baocao/tong-hop-lop/', loginRequired, roleRequired('admin', 'qu
         if (!chotCheck.ok) {
             const [cauhinh] = await CauHinhHeThong.findOrCreate({
                 where: { id: 1 },
-                defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Người phụ trách', tien_an: 38000 }
+                defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Vũ Quốc Phong', tien_an: 38000 }
             });
+            const siTh = resolveSchoolInfoForDate(cauhinh, end);
             return res.json({
                 ok: true,
                 chua_chot_error: chotCheck.error_message,
@@ -4029,8 +4045,11 @@ router.get('/api/baocao/tong-hop-lop/', loginRequired, roleRequired('admin', 'qu
                 tong_buoi_ngu: 0,
                 gia_an: cauhinh?.tien_an || 38000,
                 gia_ngu: 0,
-                nam_hoc: cauhinh.nam_hoc,
-                nguoi_phu_trach: cauhinh.nguoi_phu_trach,
+                nam_hoc: siTh.nam_hoc,
+                ten_truong: siTh.ten_truong_upper,
+                chuc_vu_ky: siTh.chuc_vu_ky_upper,
+                nguoi_phu_trach: siTh.nguoi_ky,
+                is_new_period: siTh.is_new_period,
                 data: [],
             });
         }
@@ -4204,6 +4223,7 @@ router.get('/api/baocao/tong-hop-lop/', loginRequired, roleRequired('admin', 'qu
         });
 
 
+        const siThOk = resolveSchoolInfoForDate(cauhinh, end);
         return res.json({
             ok: true,
             so_thang: month, so_nam: year,
@@ -4211,8 +4231,11 @@ router.get('/api/baocao/tong-hop-lop/', loginRequired, roleRequired('admin', 'qu
             tu_ngay: start, den_ngay: end,
             tong_buoi_an: ngayAn.length, tong_buoi_ngu: ngayNgu.length,
             gia_an: giaAn, gia_ngu: giaNgu,
-            nam_hoc: cauhinh.nam_hoc,
-            nguoi_phu_trach: cauhinh.nguoi_phu_trach,
+            nam_hoc: siThOk.nam_hoc,
+            ten_truong: siThOk.ten_truong_upper,
+            chuc_vu_ky: siThOk.chuc_vu_ky_upper,
+            nguoi_phu_trach: siThOk.nguoi_ky,
+            is_new_period: siThOk.is_new_period,
             data,
         });
     } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
@@ -4247,12 +4270,9 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
         if (!chotCheck.ok) {
             const [cauhinh] = await CauHinhHeThong.findOrCreate({
                 where: { id: 1 },
-                defaults: { nam_hoc: '2026-2027', ten_truong: 'TRƯỜNG THPT LÊ THI HỒNG GẤM', nguoi_phu_trach: 'Mai Quỳnh Châu' }
+                defaults: { nam_hoc: '2026-2027', ten_truong: 'TRƯỜNG THPT LÊ THỊ HỒNG GẤM', nguoi_phu_trach: 'Vũ Quốc Phong' }
             });
-            const rawTen = cauhinh.ten_truong || 'LÊ THỊ HỒNG GẤM';
-            const formattedTenTruong = (rawTen.includes('TRƯỜNG') || rawTen.includes('TRUNG TÂM'))
-                ? rawTen
-                : `TRƯỜNG THPT ${rawTen}`;
+            const siSa = resolveSchoolInfoForDate(cauhinh, end);
             return res.json({
                 ok: true,
                 chua_chot_error: chotCheck.error_message,
@@ -4262,13 +4282,15 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
                 thang_str: `${String(month).padStart(2, '0')}/${year}`,
                 tu_ngay: start,
                 den_ngay: end,
-                nam_hoc: cauhinh.nam_hoc || '2026-2027',
-                so_gd: 'SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH',
-                ten_truong: formattedTenTruong,
+                nam_hoc: siSa.nam_hoc,
+                so_gd: siSa.so_gd,
+                ten_truong: siSa.ten_truong_upper,
                 bo_phan: 'BỘ PHẬN BÁN TRÚ',
                 nguoi_lap_bang: 'Mai Quỳnh Châu',
                 dai_dien_cong_ty: 'Lê Thị Ngọc Bích',
-                giam_doc: 'Vũ Quốc Phong',
+                chuc_vu_ky: siSa.chuc_vu_ky_upper,
+                giam_doc: siSa.nguoi_ky,
+                is_new_period: siSa.is_new_period,
                 dia_danh: 'Thành phố Hồ Chí Minh',
                 days: [],
                 tong_suat_an: 0,
@@ -4430,13 +4452,10 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
         // 5. Cấu hình hệ thống & thông tin người ký
         const [cauhinh] = await CauHinhHeThong.findOrCreate({
             where: { id: 1 },
-            defaults: { nam_hoc: '2026-2027', ten_truong: 'TRƯỜNG THPT LÊ THI HỒNG GẤM', nguoi_phu_trach: 'Mai Quỳnh Châu' }
+            defaults: { nam_hoc: '2026-2027', ten_truong: 'TRƯỜNG THPT LÊ THỊ HỒNG GẤM', nguoi_phu_trach: 'Vũ Quốc Phong' }
         });
 
-        const rawTen = cauhinh.ten_truong || 'LÊ THỊ HỒNG GẤM';
-        const formattedTenTruong = (rawTen.includes('TRƯỜNG') || rawTen.includes('TRUNG TÂM'))
-            ? rawTen
-            : `TRƯỜNG THPT ${rawTen}`;
+        const siSaOk = resolveSchoolInfoForDate(cauhinh, end);
 
         const tongSuatAn = days.reduce((sum, d) => sum + Number(d.sl_suat_an || 0), 0);
         const tongPhep = days.reduce((sum, d) => sum + Number(d.hs_phep || 0), 0);
@@ -4448,13 +4467,15 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
             thang_str: `${String(month).padStart(2, '0')}/${year}`,
             tu_ngay: start,
             den_ngay: end,
-            nam_hoc: cauhinh.nam_hoc || '2026-2027',
-            so_gd: 'SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH',
-            ten_truong: formattedTenTruong,
+            nam_hoc: siSaOk.nam_hoc,
+            so_gd: siSaOk.so_gd,
+            ten_truong: siSaOk.ten_truong_upper,
             bo_phan: 'BỘ PHẬN BÁN TRÚ',
             nguoi_lap_bang: 'Mai Quỳnh Châu',
             dai_dien_cong_ty: 'Lê Thị Ngọc Bích',
-            giam_doc: 'Vũ Quốc Phong',
+            chuc_vu_ky: siSaOk.chuc_vu_ky_upper,
+            giam_doc: siSaOk.nguoi_ky,
+            is_new_period: siSaOk.is_new_period,
             dia_danh: 'Thành phố Hồ Chí Minh',
             days,
             tong_suat_an: tongSuatAn,
@@ -6613,6 +6634,7 @@ router.get('/api/baocaotruc/', loginRequired, async (req, res) => {
             gvSummary: Object.values(gvSummaryMap).sort((a, b) => b.tong_ca - a.tong_ca),
         };
 
+        const siBcTruc = resolveSchoolInfoForDate(heThong, end || start);
         return res.json({
             ok: true,
             mode: mode || (start === end ? 'day' : 'range'),
@@ -6621,9 +6643,11 @@ router.get('/api/baocaotruc/', loginRequired, async (req, res) => {
             records: recordsWithSiSo,
             stats,
             ma_bao_mat_hien_tai: heThong?.ma_bao_mat_gv || 'BT789',
-            ten_truong: heThong?.ten_truong || 'LÊ THỊ HỒNG GẤM',
-            nam_hoc: heThong?.nam_hoc || '2026-2027',
-            nguoi_phu_trach: heThong?.nguoi_phu_trach || 'Vũ Quốc Phong',
+            ten_truong: siBcTruc.ten_truong_upper,
+            nam_hoc: siBcTruc.nam_hoc,
+            chuc_vu_ky: siBcTruc.chuc_vu_ky_upper,
+            nguoi_phu_trach: siBcTruc.nguoi_ky,
+            is_new_period: siBcTruc.is_new_period,
             phongChuaBaoCaoAn,
             phongChuaBaoCaoNgu,
             giamSatChuaBaoCao,
@@ -8168,11 +8192,14 @@ router.get('/api/baocao/thong-ke-si-so-thang/', loginRequired, async (req, res) 
             targetMonth: { year: activeMonthMeta.year, month: activeMonthMeta.month },
         });
 
+        const siSiSo = resolveSchoolInfoForDate(cauhinh, activeMonthMeta.last_day);
         return res.json({
             ok: true,
             nam_hoc: namHocStr,
-            ten_truong: cauhinh?.ten_truong || 'TRƯỜNG THPT LÊ THỊ HỒNG GẤM',
-            nguoi_phu_trach: cauhinh?.nguoi_phu_trach || 'Vũ Quốc Phong',
+            ten_truong: siSiSo.ten_truong_upper,
+            chuc_vu_ky: siSiSo.chuc_vu_ky_upper,
+            nguoi_phu_trach: siSiSo.nguoi_ky,
+            is_new_period: siSiSo.is_new_period,
             selected_month: activeMonthMeta,
             months_meta: schoolMonths,
             classes: classesData,

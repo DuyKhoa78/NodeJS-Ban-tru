@@ -496,6 +496,30 @@ const migrations = [
         console.warn('Migration 20261123_update_thucdon_mon_phu_loai_bua warning:', err.message);
       });
     }
+  },
+  {
+    id: '20261201_add_school_transition_to_cauhinh',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_cauhinhhethong" ADD COLUMN IF NOT EXISTS "ngay_ap_dung_ten_moi" DATE DEFAULT '2026-12-01';
+        ALTER TABLE "core_cauhinhhethong" ADD COLUMN IF NOT EXISTS "ten_truong_moi" VARCHAR(255) DEFAULT 'Trường THCS và THPT Lê Thị Hồng Gấm';
+        ALTER TABLE "core_cauhinhhethong" ADD COLUMN IF NOT EXISTS "chuc_vu_ky_moi" VARCHAR(100) DEFAULT 'Phó Hiệu Trưởng';
+        ALTER TABLE "core_cauhinhhethong" ADD COLUMN IF NOT EXISTS "nguoi_ky_moi" VARCHAR(100) DEFAULT 'Huỳnh Đức Vịnh';
+        ALTER TABLE "core_cauhinhhethong" ADD COLUMN IF NOT EXISTS "dia_chi_truong" VARCHAR(300) DEFAULT '147 Pasteur, Phường Xuân Hòa, TP. Hồ Chí Minh';
+        ALTER TABLE "core_cauhinhhethong" ADD COLUMN IF NOT EXISTS "ma_so_thue" VARCHAR(50) DEFAULT '0305777633';
+
+        UPDATE "core_cauhinhhethong"
+        SET "ngay_ap_dung_ten_moi" = COALESCE("ngay_ap_dung_ten_moi", '2026-12-01'),
+            "ten_truong_moi" = COALESCE(NULLIF(TRIM("ten_truong_moi"), ''), 'Trường THCS và THPT Lê Thị Hồng Gấm'),
+            "chuc_vu_ky_moi" = COALESCE(NULLIF(TRIM("chuc_vu_ky_moi"), ''), 'Phó Hiệu Trưởng'),
+            "nguoi_ky_moi" = COALESCE(NULLIF(TRIM("nguoi_ky_moi"), ''), 'Huỳnh Đức Vịnh'),
+            "dia_chi_truong" = COALESCE(NULLIF(TRIM("dia_chi_truong"), ''), '147 Pasteur, Phường Xuân Hòa, TP. Hồ Chí Minh'),
+            "ma_so_thue" = COALESCE(NULLIF(TRIM("ma_so_thue"), ''), '0305777633')
+        WHERE "id" = 1;
+      `).catch(err => {
+        console.warn('Migration 20261201_add_school_transition_to_cauhinh warning:', err.message);
+      });
+    }
   }
 ];
 

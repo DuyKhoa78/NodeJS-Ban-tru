@@ -2734,9 +2734,9 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
       });
     }
 
+    const { resolveSchoolInfoForDate } = require('../utils/schoolInfo');
     const cauHinh = await CauHinhHeThong.findOne();
-    const tenTruong = cauHinh?.ten_truong || 'THPT LÊ THỊ HỒNG GẤM';
-    const quanLyUser = await StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } });
+    const schoolInfo = resolveSchoolInfoForDate(cauHinh, ky.den_ngay || ky.tu_ngay);
     const keToanUser = await StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } });
 
     const wb = new ExcelJS.Workbook();
@@ -2760,8 +2760,8 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
     const denDMY = formatDMY(ky.den_ngay);
 
     // 1. Tiêu đề đơn vị & Quốc hiệu
-    ws.addRow(['SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH', '', '', '', '', '', '', '', '', 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM']);
-    ws.addRow([`TRƯỜNG ${tenTruong.toUpperCase()}`, '', '', '', '', '', '', '', '', 'Độc lập - Tự do - Hạnh phúc']);
+    ws.addRow([schoolInfo.so_gd, '', '', '', '', '', '', '', '', 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM']);
+    ws.addRow([schoolInfo.ten_truong_upper, '', '', '', '', '', '', '', '', 'Độc lập - Tự do - Hạnh phúc']);
     ws.addRow([]);
     ws.addRow([`BẢNG TỔNG HỢP CB-GV-NV THAM GIA CÔNG TÁC BÁN TRÚ NH ${namHoc}`]);
     ws.addRow([`${cleanKyTen ? cleanKyTen + ' ' : ''}(Từ ngày ${tuDMY} đến ngày ${denDMY})`]);
@@ -2938,7 +2938,7 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
     const signTitleRowValues = new Array(totalColCount).fill('');
     signTitleRowValues[1] = 'Người lập';
     const gDocStartCol = Math.max(1, totalColCount - 1);
-    signTitleRowValues[gDocStartCol - 1] = 'GIÁM ĐỐC';
+    signTitleRowValues[gDocStartCol - 1] = schoolInfo.chuc_vu_ky_upper;
     const signTitleRow = ws.addRow(signTitleRowValues);
     signTitleRow.font = { name: 'Times New Roman', size: 11, bold: true };
     signTitleRow.height = 22;
@@ -2952,7 +2952,7 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
 
     const signNameRowValues = new Array(totalColCount).fill('');
     signNameRowValues[1] = req.user?.fullname || req.user?.username || ky.created_by_name || keToanUser?.fullname || 'Kế toán';
-    signNameRowValues[gDocStartCol - 1] = quanLyUser?.fullname || cauHinh?.nguoi_phu_trach || 'Vũ Quốc Phong';
+    signNameRowValues[gDocStartCol - 1] = schoolInfo.nguoi_ky;
     const signNameRow = ws.addRow(signNameRowValues);
     signNameRow.font = { name: 'Times New Roman', size: 11, bold: true };
     signNameRow.height = 22;

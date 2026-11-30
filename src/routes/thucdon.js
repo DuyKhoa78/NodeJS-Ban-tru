@@ -9,10 +9,12 @@ const {
   ThucDon,
   ThucDonTuan,
   CauHinhTuan,
+  CauHinhHeThong,
   LichSuThaoTac,
   sequelize,
 } = require('../models');
 const { loginRequired, attachUser, roleRequired } = require('../middleware/auth');
+const { resolveSchoolInfoForDate } = require('../utils/schoolInfo');
 const {
   getVietnamTodayStr,
   isValidDateStr,
@@ -535,13 +537,15 @@ router.get('/api/thuc-don/tuan', loginRequired, async (req, res) => {
       });
     }
 
-    const [dailyRows, weekRow] = await Promise.all([
+    const [dailyRows, weekRow, cauHinh] = await Promise.all([
       ThucDon.findAll({
         where: { ngay: { [Op.between]: [mondayStr, fridayStr] } },
         order: [['ngay', 'ASC']],
       }),
       ThucDonTuan.findByPk(mondayStr),
+      CauHinhHeThong.findByPk(1),
     ]);
+    const schoolInfo = resolveSchoolInfoForDate(cauHinh, fridayStr);
 
     const rowMap = {};
     dailyRows.forEach((r) => {
@@ -578,6 +582,7 @@ router.get('/api/thuc-don/tuan', loginRequired, async (req, res) => {
       duty_dates: dutyDates,
       nearest_duty_week: null,
       week_menu: weekRow ? weekRow.toJSON() : null,
+      school_info: schoolInfo,
       days,
     });
   } catch (err) {

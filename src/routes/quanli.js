@@ -1515,6 +1515,13 @@ router.get('/api/public/system-status/', async (req, res) => {
       thong_bao: heThong?.thong_bao_bao_tri || 'Hệ thống Quản lý Bán trú đang được bảo trì và nâng cấp định kỳ.',
       thoi_gian: heThong?.thoi_gian_bao_tri || 'Dự kiến hoàn tất trong 15-30 phút',
       ten_truong: heThong?.ten_truong || 'LÊ THỊ HỒNG GẤM',
+      nguoi_phu_trach: heThong?.nguoi_phu_trach || 'Vũ Quốc Phong',
+      ngay_ap_dung_ten_moi: heThong?.ngay_ap_dung_ten_moi || '2026-12-01',
+      ten_truong_moi: heThong?.ten_truong_moi || 'Trường THCS và THPT Lê Thị Hồng Gấm',
+      chuc_vu_ky_moi: heThong?.chuc_vu_ky_moi || 'Phó Hiệu Trưởng',
+      nguoi_ky_moi: heThong?.nguoi_ky_moi || 'Huỳnh Đức Vịnh',
+      dia_chi_truong: heThong?.dia_chi_truong || '147 Pasteur, Phường Xuân Hòa, TP. Hồ Chí Minh',
+      ma_so_thue: heThong?.ma_so_thue || '0305777633',
       nam_hoc: heThong?.nam_hoc || '2026-2027',
       gio_bat_dau_an: heThong?.gio_bat_dau_an || '10:55',
       gio_ket_thuc_an: heThong?.gio_ket_thuc_an || '11:30',
@@ -1554,6 +1561,7 @@ router.post('/api/hethong/save/', loginRequired, roleRequired('admin', 'quan_ly'
     systemStatusCache = null; // Xóa cache ngay khi cấu hình thay đổi
     const {
       nam_hoc, nguoi_phu_trach, ten_truong, ma_bao_mat_gv,
+      ngay_ap_dung_ten_moi, ten_truong_moi, chuc_vu_ky_moi, nguoi_ky_moi, dia_chi_truong, ma_so_thue,
       bao_tri, thong_bao_bao_tri, thoi_gian_bao_tri,
       tien_an, phu_cap_truc_tbi, phu_cap_gs_ban_tru, phu_cap_gs_an, phu_cap_y_te,
       gio_bat_dau_an, gio_ket_thuc_an, gio_bat_dau_ngu, gio_ket_thuc_ngu
@@ -1565,6 +1573,14 @@ router.post('/api/hethong/save/', loginRequired, roleRequired('admin', 'quan_ly'
       ten_truong,
       ngay_cap_nhat: new Date().toISOString().split('T')[0],
     };
+    if (ngay_ap_dung_ten_moi !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(String(ngay_ap_dung_ten_moi).trim())) {
+      updateData.ngay_ap_dung_ten_moi = String(ngay_ap_dung_ten_moi).trim();
+    }
+    if (ten_truong_moi !== undefined) updateData.ten_truong_moi = String(ten_truong_moi).trim();
+    if (chuc_vu_ky_moi !== undefined) updateData.chuc_vu_ky_moi = String(chuc_vu_ky_moi).trim();
+    if (nguoi_ky_moi !== undefined) updateData.nguoi_ky_moi = String(nguoi_ky_moi).trim();
+    if (dia_chi_truong !== undefined) updateData.dia_chi_truong = String(dia_chi_truong).trim();
+    if (ma_so_thue !== undefined) updateData.ma_so_thue = String(ma_so_thue).trim();
     if (tien_an !== undefined) updateData.tien_an = Math.max(0, parseInt(tien_an) || 0);
     if (phu_cap_truc_tbi !== undefined) updateData.phu_cap_truc_tbi = Math.max(0, parseInt(phu_cap_truc_tbi) || 0);
     if (phu_cap_gs_ban_tru !== undefined) updateData.phu_cap_gs_ban_tru = Math.max(0, parseInt(phu_cap_gs_ban_tru) || 0);

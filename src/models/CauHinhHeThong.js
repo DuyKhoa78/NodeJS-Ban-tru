@@ -94,6 +94,36 @@ const CauHinhHeThong = sequelize.define('CauHinhHeThong', {
         defaultValue: '12:00',
         comment: 'Giờ đóng điểm danh ca ngủ (HH:MM)',
     },
+    ngay_ap_dung_ten_moi: {
+        type: DataTypes.DATEONLY,
+        defaultValue: '2026-12-01',
+        comment: 'Ngày bắt đầu áp dụng tên trường và chức danh ký duyệt mới (mặc định 01/12/2026)',
+    },
+    ten_truong_moi: {
+        type: DataTypes.STRING(255),
+        defaultValue: 'Trường THCS và THPT Lê Thị Hồng Gấm',
+        comment: 'Tên trường áp dụng kể từ ngày ngay_ap_dung_ten_moi trở đi',
+    },
+    chuc_vu_ky_moi: {
+        type: DataTypes.STRING(100),
+        defaultValue: 'Phó Hiệu Trưởng',
+        comment: 'Chức danh người ký duyệt kể từ ngày ngay_ap_dung_ten_moi trở đi',
+    },
+    nguoi_ky_moi: {
+        type: DataTypes.STRING(100),
+        defaultValue: 'Huỳnh Đức Vịnh',
+        comment: 'Họ tên Phó Hiệu Trưởng / người ký duyệt từ ngày ngay_ap_dung_ten_moi trở đi',
+    },
+    dia_chi_truong: {
+        type: DataTypes.STRING(300),
+        defaultValue: '147 Pasteur, Phường Xuân Hòa, TP. Hồ Chí Minh',
+        comment: 'Địa chỉ nhà trường dùng in trên thực đơn và văn bản',
+    },
+    ma_so_thue: {
+        type: DataTypes.STRING(50),
+        defaultValue: '0305777633',
+        comment: 'Mã số thuế đơn vị trường',
+    },
 }, {
     tableName: 'core_cauhinhhethong',
     timestamps: false,
