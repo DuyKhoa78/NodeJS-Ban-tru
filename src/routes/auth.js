@@ -3,6 +3,7 @@ const router = express.Router();
 const { StaffUser } = require('../models');
 const { verifyPassword, hashPassword } = require('../utils/password');
 const { buildSessionUser } = require('../utils/userSession');
+const { checkTeacherHasAnyDuty } = require('../utils/teacherDuty');
 const { generateToken } = require('../utils/token');
 const { invalidateUserCache } = require('../middleware/auth');
 
@@ -47,6 +48,7 @@ async function handleLogin(req, res) {
     }
 
     const sessionUser = buildSessionUser(user);
+    sessionUser.has_phan_cong_truc = await checkTeacherHasAnyDuty(sessionUser).catch(() => false);
 
     // Thời hạn token & session: ghi nhớ 30 ngày nếu chọn "nhớ tôi", ngược lại 24 giờ
     const expiresInMs = remember
@@ -144,6 +146,7 @@ router.get('/api/auth/me', async (req, res) => {
     }
     
     const sessionUser = buildSessionUser(user);
+    sessionUser.has_phan_cong_truc = await checkTeacherHasAnyDuty(sessionUser).catch(() => false);
     if (req.session) req.session.user = sessionUser;
     
     return res.json({ ok: true, user: sessionUser });

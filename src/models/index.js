@@ -23,6 +23,8 @@ const CauHinhDotThanhToan = require('./CauHinhDotThanhToan');
 const ThuTienBanTru = require('./ThuTienBanTru');
 const KyTrucGV = require('./KyTrucGV');
 const ThanhToanLuongGV = require('./ThanhToanLuongGV');
+const ThucDon = require('./ThucDon');
+const ThucDonTuan = require('./ThucDonTuan');
 
 // ─── Associations ─────────────────────────────────────────────────────────────
 
@@ -118,6 +120,10 @@ KeToanDanhMucKhoanChi.hasMany(KeToanChiTietKhoanChi, { foreignKey: 'khoan_chi_id
 KeToanKyTongHop.hasMany(KeToanThanhToanChiTiet, { foreignKey: 'ky_id', as: 'lich_su_thanh_toan' });
 KeToanNguoiNhan.hasMany(KeToanThanhToanChiTiet, { foreignKey: 'nguoi_nhan_id', as: 'lich_su_thanh_toan' });
 
+// ─── Thực đơn bán trú ───────────────────────────────────────────────────────
+ThucDon.belongsTo(StaffUser, { foreignKey: 'nguoi_cap_nhat_id', as: 'nguoi_cap_nhat' });
+ThucDonTuan.belongsTo(StaffUser, { foreignKey: 'nguoi_cap_nhat_id', as: 'nguoi_cap_nhat' });
+
 module.exports = {
   sequelize,
   StaffUser,
@@ -142,6 +148,8 @@ module.exports = {
   ThuTienBanTru,
   KyTrucGV,
   ThanhToanLuongGV,
+  ThucDon,
+  ThucDonTuan,
   KeToanDanhMucKhoanChi,
   KeToanKyTongHop,
   KeToanNguoiNhan,

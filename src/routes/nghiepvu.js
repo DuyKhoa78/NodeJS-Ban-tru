@@ -7,8 +7,12 @@ const {
     HocSinh, GiaoVien, Phong, DiemDanhHS, DiemDanhPhong, DiemDanhDraft,
     PhanCongTrucGV, LichTrucCoDinh, CauHinhGia, CauHinhHeThong, StaffUser, sequelize, CauHinhTuan, CauHinhNgay,
     BaoCaoTruc, LichSuPhanPhong, CauHinhDotThanhToan, ThuTienBanTru, KyTrucGV, ThanhToanLuongGV, LichSuThaoTac,
-    KeToanKyTongHop
+    KeToanKyTongHop, ThucDon, ThucDonTuan
 } = require('../models');
+const {
+    checkTeacherDutyForWeek,
+    getMondayOfWeekStr,
+} = require('../utils/teacherDuty');
 const { loginRequired, attachUser, roleRequired } = require('../middleware/auth');
 const {
     phanCongLichKhung,
@@ -1791,12 +1795,45 @@ router.get('/api/giao-vien/ca-truc-hom-nay', loginRequired, async (req, res) => 
         }
 
         const timeCfgOut = await getAttendanceTimeConfig();
+        const targetMonday = getMondayOfWeekStr(targetNgay);
+        let hasDutyThisWeek = result.length > 0;
+        let dutyDatesThisWeek = result.length > 0 ? [targetNgay] : [];
+        try {
+            if (req.user.role === 'giao_vien' || req.user.role === 'hoc_vu') {
+                const weekDuty = await checkTeacherDutyForWeek(req.user, targetMonday);
+                hasDutyThisWeek = weekDuty.hasDutyInWeek;
+                dutyDatesThisWeek = weekDuty.dutyDates;
+            }
+        } catch (e) {
+            console.warn('checkTeacherDutyForWeek warning:', e.message);
+        }
+
+        // Chỉ trả thực đơn hôm nay khi GV/Học vụ có phân công trực hôm nay
+        let thucDonHomNay = null;
+        let thucDonTuan = null;
+        if (result.length > 0) {
+            try {
+                const [tdDay, tdWeek] = await Promise.all([
+                    ThucDon.findByPk(targetNgay),
+                    ThucDonTuan.findByPk(targetMonday),
+                ]);
+                thucDonHomNay = tdDay ? tdDay.toJSON() : null;
+                thucDonTuan = tdWeek ? tdWeek.toJSON() : null;
+            } catch (e) {
+                console.warn('Load thuc_don_hom_nay warning:', e.message);
+            }
+        }
+
         return res.json({
             ok: true,
             today: targetNgay,
             is_test_date: isTestDate,
             current_time: vn.timeStr,
             current_mins: vn.totalMins,
+            has_duty_this_week: hasDutyThisWeek,
+            duty_dates_this_week: dutyDatesThisWeek,
+            thuc_don_hom_nay: thucDonHomNay,
+            thuc_don_tuan: thucDonTuan,
             khung_gio_cau_hinh: {
                 an_start: timeCfgOut.anStartStr,
                 an_end: timeCfgOut.anEndStr,

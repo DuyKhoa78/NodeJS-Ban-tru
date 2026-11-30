@@ -452,6 +452,50 @@ const migrations = [
         console.warn('Migration 20261109_add_khung_gio_diemdanh_to_cauhinh warning:', err.message);
       });
     }
+  },
+  {
+    id: '20261123_add_thucdon_tables',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS "core_thucdon" (
+          "ngay" DATE PRIMARY KEY,
+          "mon_man" TEXT,
+          "mon_xao" TEXT,
+          "mon_canh" TEXT,
+          "trang_mieng" TEXT,
+          "ghi_chu" TEXT,
+          "hinh_anh" TEXT,
+          "nguoi_cap_nhat_id" INTEGER REFERENCES "accounts_staffuser"("id") ON DELETE SET NULL,
+          "nguoi_cap_nhat_ten" VARCHAR(255),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS "core_thucdon_tuan" (
+          "tuan" DATE PRIMARY KEY,
+          "tieu_de" VARCHAR(255),
+          "hinh_anh" TEXT,
+          "ghi_chu" TEXT,
+          "nguoi_cap_nhat_id" INTEGER REFERENCES "accounts_staffuser"("id") ON DELETE SET NULL,
+          "nguoi_cap_nhat_ten" VARCHAR(255),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      `).catch(err => {
+        console.warn('Migration 20261123_add_thucdon_tables warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261123_update_thucdon_mon_phu_loai_bua',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_thucdon" ADD COLUMN IF NOT EXISTS "mon_phu" TEXT;
+        ALTER TABLE "core_thucdon" ADD COLUMN IF NOT EXISTS "loai_bua" VARCHAR(20) NOT NULL DEFAULT 'com';
+      `).catch(err => {
+        console.warn('Migration 20261123_update_thucdon_mon_phu_loai_bua warning:', err.message);
+      });
+    }
   }
 ];
 
