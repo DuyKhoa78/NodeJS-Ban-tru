@@ -4264,8 +4264,8 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
         // Ràng buộc: Chưa chốt điểm danh (hệ thống tự chốt tính là chưa chốt) thì không được thống kê / tính tiền suất ăn tháng
         const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
             loaiTruc: 0,
-            expandRelatedMonth: true,
-            targetMonth: { year, month },
+            expandRelatedMonth: false,
+            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
         });
         if (!chotCheck.ok) {
             const [cauhinh] = await CauHinhHeThong.findOrCreate({

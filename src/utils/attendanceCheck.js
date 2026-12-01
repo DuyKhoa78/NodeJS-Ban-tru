@@ -84,56 +84,52 @@ function evaluateRoomChotStatus(ps) {
 }
 
 /**
+ * Xác định khoảng ngày thực sự cần kiểm tra chốt điểm danh.
+ * Nguyên tắc:
+ * - Luôn kiểm tra CHÍNH XÁC trong phạm vi [start, end] được yêu cầu.
+ * - KHÔNG tự ý mở rộng sang tháng trước / tháng sau (tránh trường hợp xem báo cáo
+ *   01/11–30/11 hoặc 01/10–30/11 nhưng bị chặn bởi các ngày tháng 12 chưa diễn ra).
+ * - Chỉ dùng biên tháng chuẩn [YYYY-MM-01, ngày cuối tháng] làm mặc định khi thiếu start hoặc end.
+ */
+function resolveEffectiveCheckRange(start, end, options = {}) {
+  const { targetMonth = null } = options || {};
+  let effectiveStart = start ? String(start).slice(0, 10) : null;
+  let effectiveEnd = end ? String(end).slice(0, 10) : null;
+
+  if ((!effectiveStart || !effectiveEnd) && targetMonth && targetMonth.year && targetMonth.month) {
+    const y = parseInt(targetMonth.year, 10);
+    const m = parseInt(targetMonth.month, 10);
+    if (y && m) {
+      if (!effectiveStart) effectiveStart = `${y}-${String(m).padStart(2, '0')}-01`;
+      if (!effectiveEnd) effectiveEnd = getLastDayOfMonth(y, m);
+    }
+  }
+
+  if (effectiveStart && !effectiveEnd) effectiveEnd = effectiveStart;
+  if (!effectiveStart && effectiveEnd) effectiveStart = effectiveEnd;
+
+  return { effectiveStart, effectiveEnd };
+}
+
+/**
  * Kiểm tra tất cả các phòng đang hoạt động có lịch trực trong khoảng ngày [start, end]
- * (và các ngày liên quan trong tháng đó) đã được chốt điểm danh thủ công hay chưa.
+ * đã được chốt điểm danh thủ công hay chưa.
  *
  * @param {string} start - YYYY-MM-DD
  * @param {string} end - YYYY-MM-DD
  * @param {object} options
  * @param {number|null} options.loaiTruc - 0 (chỉ Ca Ăn), 1 (chỉ Ca Ngủ), null (cả 2 ca)
- * @param {boolean} options.expandRelatedMonth - Mở rộng kiểm tra toàn bộ các ngày liên quan của tháng
- * @param {{year: number, month: number}|null} options.targetMonth - Tháng mục tiêu (nếu có)
- * @param {string[]|null} options.specificDates - Nếu chỉ kiểm tra các ngày cụ thể (khi expandRelatedMonth = false)
+ * @param {{year: number, month: number}|null} options.targetMonth - Tháng mặc định nếu thiếu start/end
+ * @param {string[]|null} options.specificDates - Nếu chỉ kiểm tra các ngày cụ thể trong [start, end]
  */
 async function checkAttendanceFinalizedForRange(start, end, options = {}) {
   const {
     loaiTruc = null,
-    expandRelatedMonth = true,
     targetMonth = null,
     specificDates = null,
   } = options;
 
-  let effectiveStart = start;
-  let effectiveEnd = end;
-
-  if (targetMonth && targetMonth.year && targetMonth.month) {
-    const bounds = getRelatedMonthBounds(targetMonth.year, targetMonth.month);
-    if (!effectiveStart || bounds.relatedStart < effectiveStart) effectiveStart = bounds.relatedStart;
-    if (!effectiveEnd || bounds.relatedEnd > effectiveEnd) effectiveEnd = bounds.relatedEnd;
-  } else if (expandRelatedMonth && start && end) {
-    const [y1, m1] = start.split('-').map(Number);
-    const [y2, m2] = end.split('-').map(Number);
-    if (y1 && m1 && y2 && m2) {
-      if (y1 === y2 && m1 === m2) {
-        const bounds = getRelatedMonthBounds(y1, m1);
-        if (bounds.relatedStart < effectiveStart) effectiveStart = bounds.relatedStart;
-        // Nếu end là cuối tháng (hoặc gần cuối tháng >= 25), mở rộng hết các ngày liên quan cuối tháng
-        if (end >= bounds.monthEnd || parseInt(end.slice(8, 10), 10) >= 25) {
-          if (bounds.relatedEnd > effectiveEnd) effectiveEnd = bounds.relatedEnd;
-        }
-      } else {
-        // Khoảng ngày giao thoa 2 tháng (VD: Đợt 1 từ 07/09 -> 02/10 hoặc Suất ăn 30/09 -> 29/10)
-        // Tìm tháng chính (tháng chứa phần lớn số ngày hoặc tháng của điểm giữa)
-        const midTime = (new Date(start + 'T00:00:00').getTime() + new Date(end + 'T00:00:00').getTime()) / 2;
-        const midDate = new Date(midTime);
-        const mainBounds = getRelatedMonthBounds(midDate.getFullYear(), midDate.getMonth() + 1);
-        if (mainBounds.relatedStart < effectiveStart) effectiveStart = mainBounds.relatedStart;
-        if (end >= mainBounds.monthEnd || parseInt(end.slice(8, 10), 10) >= 25) {
-          if (mainBounds.relatedEnd > effectiveEnd) effectiveEnd = mainBounds.relatedEnd;
-        }
-      }
-    }
-  }
+  const { effectiveStart, effectiveEnd } = resolveEffectiveCheckRange(start, end, { targetMonth });
 
   const pcWhere = {
     ngay: { [Op.between]: [effectiveStart, effectiveEnd] },
@@ -186,7 +182,7 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
   phanCongs.forEach(pc => {
     if (!activePhongSet.has(pc.ma_phong_id)) return;
     if (nghiSet.has(pc.ngay)) return;
-    if (specificSet && !specificSet.has(pc.ngay) && !expandRelatedMonth) return;
+    if (specificSet && !specificSet.has(pc.ngay)) return;
     if (pc.loai_truc === 0 && Number(pc.nhiem_vu) !== 0) return;
     const key = `${pc.ngay}_${pc.loai_truc}_${pc.ma_phong_id}`;
     if (!requiredShiftRooms.has(key)) {
@@ -279,6 +275,7 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
 
 module.exports = {
   getRelatedMonthBounds,
+  resolveEffectiveCheckRange,
   evaluateRoomChotStatus,
   checkAttendanceFinalizedForRange,
 };

@@ -263,6 +263,41 @@ it('CSV column limit rejects files with > 30 columns', () => {
   assert.ok(fakeRowTooManyCols.length > 30);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 5. ATTENDANCE LOCK RANGE BOUNDARY CHECK
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n📌 5. Testing Attendance Lock Range Boundaries');
+
+const { resolveEffectiveCheckRange } = require('../src/utils/attendanceCheck');
+
+it('resolveEffectiveCheckRange keeps exact [start, end] for Nov 2026 without spilling into Dec 2026', () => {
+  const r = resolveEffectiveCheckRange('2026-11-01', '2026-11-30', {
+    expandRelatedMonth: true,
+    targetMonth: { year: 2026, month: 11 },
+  });
+  assert.strictEqual(r.effectiveStart, '2026-11-01');
+  assert.strictEqual(r.effectiveEnd, '2026-11-30');
+});
+
+it('resolveEffectiveCheckRange keeps exact [start, end] for 01/10–30/11 without spilling into Sep or Dec', () => {
+  const r = resolveEffectiveCheckRange('2026-10-01', '2026-11-30', {
+    expandRelatedMonth: true,
+    targetMonth: { year: 2026, month: 11 },
+  });
+  assert.strictEqual(r.effectiveStart, '2026-10-01');
+  assert.strictEqual(r.effectiveEnd, '2026-11-30');
+});
+
+it('resolveEffectiveCheckRange preserves cross-month range like Dot 4 (30/11–25/12) and defaults missing bounds from targetMonth', () => {
+  const dot4 = resolveEffectiveCheckRange('2026-11-30', '2026-12-25', { expandRelatedMonth: true });
+  assert.strictEqual(dot4.effectiveStart, '2026-11-30');
+  assert.strictEqual(dot4.effectiveEnd, '2026-12-25');
+
+  const monthOnly = resolveEffectiveCheckRange(null, null, { targetMonth: { year: 2026, month: 11 } });
+  assert.strictEqual(monthOnly.effectiveStart, '2026-11-01');
+  assert.strictEqual(monthOnly.effectiveEnd, '2026-11-30');
+});
+
 console.log('\n====================================================');
 console.log(`🏁 TEST RESULTS: ${passedTests}/${totalTests} TESTS PASSED (${Math.round((passedTests / totalTests) * 100)}%)`);
 console.log('====================================================');
