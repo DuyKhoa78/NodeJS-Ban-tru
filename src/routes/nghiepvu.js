@@ -2812,6 +2812,11 @@ function areRoomsInSameCluster(rA, rB) {
     return ALLOWED_CLUSTERS.some(cluster => cluster.includes(rA) && cluster.includes(rB));
 }
 
+function getClusterRooms(maPhong) {
+    const cluster = ALLOWED_CLUSTERS.find(c => c.includes(maPhong));
+    return cluster ? [...cluster] : [maPhong];
+}
+
 /** POST /api/lichtruc/save/ */
 router.post('/api/lichtruc/save/', loginRequired, roleRequired('admin', 'quan_ly'), async (req, res) => {
     const t = await sequelize.transaction();
@@ -2953,9 +2958,61 @@ router.post('/api/lichtruc/save/', loginRequired, roleRequired('admin', 'quan_ly
 
         if (id) {
             await PhanCongTrucGV.update(data, { where: { id }, transaction: t });
+
+            // Tự động đồng bộ trực thay / điểm danh cho các phòng còn lại trong CÙNG CỤM PHÒNG (VD: P6-P7-P8, P3-P4-P5, D11-D12-D13...)
+            // của cùng giáo viên gốc trong cùng ngày và cùng ca trực để tránh lệch công / lệch hiển thị.
+            const syncedRooms = [];
+            const clusterRooms = getClusterRooms(ma_phong_id);
+            if (clusterRooms.length > 1) {
+                const siblingRooms = clusterRooms.filter(r => r !== ma_phong_id);
+                const siblingPcs = await PhanCongTrucGV.findAll({
+                    where: {
+                        ngay,
+                        loai_truc: parseInt(loai_truc),
+                        ma_gv_id,
+                        ma_phong_id: { [Op.in]: siblingRooms },
+                        id: { [Op.ne]: id },
+                    },
+                    transaction: t,
+                });
+
+                for (const sib of siblingPcs) {
+                    // Nếu gán GV trực thay chính thức, tránh trùng nếu GV đó đã giữ 1 slot khác tại phòng sibling này
+                    if (finalGvThayId) {
+                        const conflictInSib = await PhanCongTrucGV.findOne({
+                            where: {
+                                ngay,
+                                loai_truc: parseInt(loai_truc),
+                                ma_phong_id: sib.ma_phong_id,
+                                id: { [Op.ne]: sib.id },
+                                [Op.or]: [
+                                    { ma_gv_id: finalGvThayId, ma_gv_truc_thay_id: null },
+                                    { ma_gv_truc_thay_id: finalGvThayId },
+                                ],
+                            },
+                            transaction: t,
+                        });
+                        if (conflictInSib) continue;
+                    }
+
+                    await sib.update({
+                        xac_nhan_truc: data.xac_nhan_truc,
+                        ma_gv_truc_thay_id: finalGvThayId,
+                        ten_gv_truc_thay: finalTenThay,
+                        ngay_cap_nhat: data.ngay_cap_nhat,
+                        nguoi_cap_nhat_id: data.nguoi_cap_nhat_id,
+                    }, { transaction: t });
+                    syncedRooms.push(sib.ma_phong_id);
+                }
+            }
+
             const updated = await fetchFull(id);
             await t.commit();
-            return res.json({ ok: true, message: 'Cập nhật phân công thành công', record: updated });
+            const allSynced = [ma_phong_id, ...syncedRooms].sort();
+            const msg = syncedRooms.length > 0
+                ? `Cập nhật phân công thành công (đã tự động đồng bộ cùng cụm phòng: ${allSynced.join(', ')})`
+                : 'Cập nhật phân công thành công';
+            return res.json({ ok: true, message: msg, record: updated, synced_rooms: syncedRooms });
         }
 
         const pc = await PhanCongTrucGV.create(data, { transaction: t });
@@ -3060,13 +3117,49 @@ router.post('/api/lichtruc/diem-danh/', loginRequired, roleRequired('admin', 'qu
             return res.status(400).json({ ok: false, error: `Không thể điểm danh giáo viên trực cho ngày chưa đến (${pc.ngay}).` });
         }
 
+        const now = new Date();
+        const updaterId = req.session?.user?.id || null;
         await pc.update({
             xac_nhan_truc: xac_nhan_truc !== false,
-            ngay_cap_nhat: new Date(),
-            nguoi_cap_nhat_id: req.session?.user?.id || null,
+            ngay_cap_nhat: now,
+            nguoi_cap_nhat_id: updaterId,
         });
 
-        return res.json({ ok: true, message: 'Đã cập nhật điểm danh', xac_nhan_truc: pc.xac_nhan_truc, id });
+        // Đồng bộ trạng thái có mặt / vắng cho các phòng cùng cụm của cùng GV trong ngày/ca
+        const syncedIds = [pc.id];
+        const syncedRooms = [];
+        const clusterRooms = getClusterRooms(pc.ma_phong_id);
+        if (clusterRooms.length > 1) {
+            const sibWhere = {
+                ngay: pc.ngay,
+                loai_truc: pc.loai_truc,
+                ma_gv_id: pc.ma_gv_id,
+                ma_phong_id: { [Op.in]: clusterRooms.filter(r => r !== pc.ma_phong_id) },
+                id: { [Op.ne]: pc.id },
+            };
+            if (pc.ma_gv_truc_thay_id) {
+                sibWhere.ma_gv_truc_thay_id = pc.ma_gv_truc_thay_id;
+            } else if (pc.ten_gv_truc_thay) {
+                sibWhere.ten_gv_truc_thay = pc.ten_gv_truc_thay;
+            } else {
+                sibWhere.ma_gv_truc_thay_id = null;
+            }
+            const siblings = await PhanCongTrucGV.findAll({ where: sibWhere });
+            for (const sib of siblings) {
+                await sib.update({
+                    xac_nhan_truc: xac_nhan_truc !== false,
+                    ngay_cap_nhat: now,
+                    nguoi_cap_nhat_id: updaterId,
+                });
+                syncedIds.push(sib.id);
+                syncedRooms.push(sib.ma_phong_id);
+            }
+        }
+
+        const msg = syncedRooms.length > 0
+            ? `Đã cập nhật điểm danh (đồng bộ cụm phòng: ${[pc.ma_phong_id, ...syncedRooms].sort().join(', ')})`
+            : 'Đã cập nhật điểm danh';
+        return res.json({ ok: true, message: msg, xac_nhan_truc: pc.xac_nhan_truc, id, synced_ids: syncedIds, synced_rooms: syncedRooms });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
     }
@@ -3129,12 +3222,43 @@ router.post('/api/lichtruc/huy-truc-thay/', loginRequired, roleRequired('admin',
             return res.status(403).json({ ok: false, error: 'Ca trực phòng này đã được chốt sổ điểm danh, không thể thay đổi phân công.' });
         }
 
+        const prevSubId = pc.ma_gv_truc_thay_id;
+        const prevSubTen = pc.ten_gv_truc_thay;
+        const now = new Date();
+        const updaterId = req.session?.user?.id || null;
+
         await pc.update({
             ma_gv_truc_thay_id: null,
             ten_gv_truc_thay: null,
-            ngay_cap_nhat: new Date(),
-            nguoi_cap_nhat_id: req.session?.user?.id || null,
+            ngay_cap_nhat: now,
+            nguoi_cap_nhat_id: updaterId,
         });
+
+        // Đồng bộ hủy trực thay cho các phòng còn lại trong cùng cụm phòng của cùng GV gốc
+        const syncedRooms = [];
+        const clusterRooms = getClusterRooms(pc.ma_phong_id);
+        if (clusterRooms.length > 1 && (prevSubId || prevSubTen)) {
+            const sibWhere = {
+                ngay: pc.ngay,
+                loai_truc: pc.loai_truc,
+                ma_gv_id: pc.ma_gv_id,
+                ma_phong_id: { [Op.in]: clusterRooms.filter(r => r !== pc.ma_phong_id) },
+                id: { [Op.ne]: pc.id },
+            };
+            if (prevSubId) sibWhere.ma_gv_truc_thay_id = prevSubId;
+            else sibWhere.ten_gv_truc_thay = prevSubTen;
+
+            const siblings = await PhanCongTrucGV.findAll({ where: sibWhere });
+            for (const sib of siblings) {
+                await sib.update({
+                    ma_gv_truc_thay_id: null,
+                    ten_gv_truc_thay: null,
+                    ngay_cap_nhat: now,
+                    nguoi_cap_nhat_id: updaterId,
+                });
+                syncedRooms.push(sib.ma_phong_id);
+            }
+        }
 
         const updated = await PhanCongTrucGV.findByPk(id, {
             include: [
@@ -3143,7 +3267,10 @@ router.post('/api/lichtruc/huy-truc-thay/', loginRequired, roleRequired('admin',
             ]
         });
 
-        return res.json({ ok: true, message: 'Đã hủy trực thay thành công', record: updated });
+        const msg = syncedRooms.length > 0
+            ? `Đã hủy trực thay cho toàn bộ cụm phòng (${[pc.ma_phong_id, ...syncedRooms].sort().join(', ')})`
+            : 'Đã hủy trực thay thành công';
+        return res.json({ ok: true, message: msg, record: updated, synced_rooms: syncedRooms });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
     }
