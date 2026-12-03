@@ -44,13 +44,16 @@ function formatOldFullSchoolName(rawTen) {
 }
 
 /**
- * Xác định tên trường & chức danh/người ký duyệt tương ứng theo mốc ngày (mặc định >= 2026-12-01).
+ * Xác định tên trường & chức danh/người ký duyệt tương ứng theo mốc ngày áp dụng (mặc định >= 2026-12-01).
+ * Nguyên tắc: Kể từ ngày áp dụng trở đi (ngày hiện tại/ngày xuất báo cáo >= mốc áp dụng, hoặc ngày dữ liệu >= mốc áp dụng),
+ * mọi báo cáo & file xuất mới đều dùng tên trường mới và chức danh/người ký duyệt mới.
  */
 function resolveSchoolInfoForDate(cauHinh = null, refDate = null) {
   const ch = cauHinh && typeof cauHinh.toJSON === 'function' ? cauHinh.toJSON() : (cauHinh || {});
+  const today = getTodayVN();
   const cutoff = normalizeRefDate(ch.ngay_ap_dung_ten_moi || DEFAULT_TRANSITION_DATE);
   const target = normalizeRefDate(refDate);
-  const isNewPeriod = target >= cutoff;
+  const isNewPeriod = today >= cutoff || target >= cutoff;
 
   const diaChi = (ch.dia_chi_truong && String(ch.dia_chi_truong).trim()) || DEFAULT_ADDRESS;
   const maSoThue = (ch.ma_so_thue && String(ch.ma_so_thue).trim()) || DEFAULT_TAX_CODE;

@@ -298,6 +298,32 @@ it('resolveEffectiveCheckRange preserves cross-month range like Dot 4 (30/11–2
   assert.strictEqual(monthOnly.effectiveEnd, '2026-11-30');
 });
 
+const { resolveSchoolInfoForDate } = require('../src/utils/schoolInfo');
+
+it('resolveSchoolInfoForDate applies new school and Pho Hieu Truong once today >= cutoff even for Nov reports', () => {
+  const info = resolveSchoolInfoForDate({
+    ngay_ap_dung_ten_moi: '2026-12-01',
+    ten_truong_moi: 'Trường THCS và THPT Lê Thị Hồng Gấm',
+    chuc_vu_ky_moi: 'Phó Hiệu Trưởng',
+    nguoi_ky_moi: 'Huỳnh Đức Vịnh',
+    ten_truong: 'LÊ THỊ HỒNG GẤM',
+    nguoi_phu_trach: 'Vũ Quốc Phong',
+  }, '2026-11-27');
+  assert.strictEqual(info.is_new_period, true);
+  assert.strictEqual(info.ten_truong_upper, 'TRƯỜNG THCS VÀ THPT LÊ THỊ HỒNG GẤM');
+  assert.strictEqual(info.chuc_vu_ky_upper, 'PHÓ HIỆU TRƯỞNG');
+  assert.strictEqual(info.nguoi_ky, 'Huỳnh Đức Vịnh');
+
+  const futureCutoff = resolveSchoolInfoForDate({
+    ngay_ap_dung_ten_moi: '2099-01-01',
+    ten_truong: 'LÊ THỊ HỒNG GẤM',
+    nguoi_phu_trach: 'Vũ Quốc Phong',
+  }, '2026-11-27');
+  assert.strictEqual(futureCutoff.is_new_period, false);
+  assert.strictEqual(futureCutoff.chuc_vu_ky_upper, 'GIÁM ĐỐC');
+  assert.strictEqual(futureCutoff.nguoi_ky, 'Vũ Quốc Phong');
+});
+
 console.log('\n====================================================');
 console.log(`🏁 TEST RESULTS: ${passedTests}/${totalTests} TESTS PASSED (${Math.round((passedTests / totalTests) * 100)}%)`);
 console.log('====================================================');

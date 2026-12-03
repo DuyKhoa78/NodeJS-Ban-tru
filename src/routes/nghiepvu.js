@@ -2764,15 +2764,19 @@ router.get('/api/lichtruc/week-public/', loginRequired, async (req, res) => {
             finalGvList = [...finalGvList, ...extraGvs.map(g => g.toJSON())];
         }
 
+        const chLich = cauhinh || appCache.get('cauhinh_hethong');
+        const siLich = resolveSchoolInfoForDate(chLich, tuan);
         return res.json({
             ok: true,
             records,
             tuan,
             gv_list: finalGvList,
             phong_list,
-            nam_hoc: cauhinh?.nam_hoc || appCache.get('cauhinh_hethong')?.nam_hoc || '2026-2027',
-            nguoi_phu_trach: cauhinh?.nguoi_phu_trach || appCache.get('cauhinh_hethong')?.nguoi_phu_trach || 'Vũ Quốc Phong',
-            ten_truong: cauhinh?.ten_truong || appCache.get('cauhinh_hethong')?.ten_truong || 'LÊ THỊ HỒNG GẤM'
+            nam_hoc: siLich.nam_hoc,
+            nguoi_phu_trach: siLich.nguoi_ky,
+            chuc_vu_ky: siLich.chuc_vu_ky_upper,
+            ten_truong: siLich.ten_truong_upper,
+            is_new_period: siLich.is_new_period,
         });
     } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }
 });
