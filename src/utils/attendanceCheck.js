@@ -1,5 +1,4 @@
 const { Op } = require('sequelize');
-const { PhanCongTrucGV, DiemDanhPhong, CauHinhNgay, Phong } = require('../models');
 
 function getTodayVN() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
@@ -123,6 +122,7 @@ function resolveEffectiveCheckRange(start, end, options = {}) {
  * @param {string[]|null} options.specificDates - Nếu chỉ kiểm tra các ngày cụ thể trong [start, end]
  */
 async function checkAttendanceFinalizedForRange(start, end, options = {}) {
+  const { PhanCongTrucGV, DiemDanhPhong, CauHinhNgay, Phong } = require('../models');
   const {
     loaiTruc = null,
     targetMonth = null,
