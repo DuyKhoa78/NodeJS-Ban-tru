@@ -14,6 +14,7 @@ const {
     getMondayOfWeekStr,
 } = require('../utils/teacherDuty');
 const { resolveSchoolInfoForDate } = require('../utils/schoolInfo');
+const { computeGsBanTruStats } = require('../utils/gsBanTru');
 const { loginRequired, attachUser, roleRequired } = require('../middleware/auth');
 const {
     phanCongLichKhung,
@@ -5138,6 +5139,34 @@ router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('admin',
         const totalDaysNgu = gvNguList.reduce((s, g) => s + g.so_ca, 0);
         const totalMoneyNgu = totalDaysNgu * donGiaNgu;
 
+        // Tính công Trực Giám sát Bán trú: Vũ Quốc Phong (Thứ 2, 3) & Huỳnh Đức Vịnh (Thứ 4, 5) × donGiaGsBanTru (250.000đ)
+        const gsBanTruStats = computeGsBanTruStats(activeDates, donGiaGsBanTru);
+        const gsBanTruList = [
+            {
+                id: 'gs_vu_quoc_phong',
+                ho_ten: 'Vũ Quốc Phong',
+                ho_ten_hien_thi: 'Vũ Quốc Phong (Thứ 2, 3)',
+                lich_truc: 'Thứ 2, 3',
+                ngay_gs: gsBanTruStats.phongDates,
+                so_ca: gsBanTruStats.soNgayGsPhong,
+                thanh_tien: gsBanTruStats.tienGsPhong,
+            },
+            {
+                id: 'gs_huynh_duc_vinh',
+                ho_ten: 'Huỳnh Đức Vịnh',
+                ho_ten_hien_thi: 'Huỳnh Đức Vịnh (Thứ 4, 5)',
+                lich_truc: 'Thứ 4, 5',
+                ngay_gs: gsBanTruStats.vinhDates,
+                so_ca: gsBanTruStats.soNgayGsVinh,
+                thanh_tien: gsBanTruStats.tienGsVinh,
+            },
+        ];
+        const dailyTotalsGsBanTru = workDays.map(wd =>
+            gsBanTruList.filter(g => g.ngay_gs.includes(wd.dateStr)).length
+        );
+        const totalDaysGsBanTru = gsBanTruStats.soNgayGsPhong + gsBanTruStats.soNgayGsVinh;
+        const totalMoneyGsBanTru = gsBanTruStats.tienGsPhong + gsBanTruStats.tienGsVinh;
+
         const quanLy = await StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } });
         const keToan = await StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } });
 
@@ -5149,16 +5178,22 @@ router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('admin',
             don_gia_ngu: donGiaNgu,
             don_gia_y_te: donGiaYTe,
             don_gia_gs_ban_tru: donGiaGsBanTru,
+            so_ngay_gs_phong: gsBanTruStats.soNgayGsPhong,
+            so_ngay_gs_vinh: gsBanTruStats.soNgayGsVinh,
             workDays,
             gvList,
             gvNguList,
+            gsBanTruList,
             nguMap,
             dailyTotals,
             dailyTotalsNgu,
+            dailyTotalsGsBanTru,
             totalDays,
             totalMoney,
             totalDaysNgu,
             totalMoneyNgu,
+            totalDaysGsBanTru,
+            totalMoneyGsBanTru,
             quan_ly_name: quanLy ? (quanLy.fullname || quanLy.username) : '',
             ke_toan_name: keToan ? (keToan.fullname || keToan.username) : ''
         });

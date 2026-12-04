@@ -324,6 +324,73 @@ it('resolveSchoolInfoForDate applies new school and Pho Hieu Truong once today >
   assert.strictEqual(futureCutoff.nguoi_ky, 'Vũ Quốc Phong');
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// 6. GS BAN TRU DUTY SCHEDULE (VU QUOC PHONG T2-T3, HUYNH DUC VINH T4-T5)
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n📌 6. Testing GS Ban Tru Duty Calculation');
+
+const {
+  computeGsBanTruStats,
+  getDayOfWeekFromYMD,
+  isVuQuocPhongName,
+  isHuynhDucVinhName,
+} = require('../src/utils/gsBanTru');
+
+it('computeGsBanTruStats splits Sep 2026 boarding days into Vu Quoc Phong (T2,T3) and Huynh Duc Vinh (T4,T5) x 250000', () => {
+  const sep2026 = [
+    '2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10',
+    '2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17',
+    '2026-09-21', '2026-09-22', '2026-09-23', '2026-09-24',
+    '2026-09-28', '2026-09-29', '2026-09-30',
+  ];
+  const r = computeGsBanTruStats(sep2026, 250000);
+  assert.strictEqual(r.soNgayGsPhong, 8);
+  assert.strictEqual(r.tienGsPhong, 2000000);
+  assert.strictEqual(r.soNgayGsVinh, 7);
+  assert.strictEqual(r.tienGsVinh, 1750000);
+});
+
+it('computeGsBanTruStats handles Oct 2026 (17 days) and Nov 2026 (16 days with 24/11 holiday excluded)', () => {
+  const oct2026 = [
+    '2026-10-01',
+    '2026-10-05', '2026-10-06', '2026-10-07', '2026-10-08',
+    '2026-10-12', '2026-10-13', '2026-10-14', '2026-10-15',
+    '2026-10-19', '2026-10-20', '2026-10-21', '2026-10-22',
+    '2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29',
+  ];
+  const rOct = computeGsBanTruStats(oct2026, 250000);
+  assert.strictEqual(rOct.soNgayGsPhong, 8);
+  assert.strictEqual(rOct.tienGsPhong, 2000000);
+  assert.strictEqual(rOct.soNgayGsVinh, 9);
+  assert.strictEqual(rOct.tienGsVinh, 2250000);
+
+  const nov2026 = [
+    '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05',
+    '2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12',
+    '2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19',
+    '2026-11-23', /* 2026-11-24 holiday */ '2026-11-25', '2026-11-26',
+    '2026-11-30',
+  ];
+  const rNov = computeGsBanTruStats(nov2026, 250000);
+  assert.strictEqual(rNov.soNgayGsPhong, 8);
+  assert.strictEqual(rNov.tienGsPhong, 2000000);
+  assert.strictEqual(rNov.soNgayGsVinh, 8);
+  assert.strictEqual(rNov.tienGsVinh, 2000000);
+});
+
+it('computeGsBanTruStats deduplicates dates, ignores Fri/Sat/Sun, and matches names accurately', () => {
+  const mixed = ['2026-11-02', '2026-11-02', '2026-11-06', '2026-11-07', '2026-11-08', '2026-11-04'];
+  const r = computeGsBanTruStats(mixed, 250000);
+  assert.strictEqual(getDayOfWeekFromYMD('2026-11-02'), 1); // T2
+  assert.strictEqual(getDayOfWeekFromYMD('2026-11-04'), 3); // T4
+  assert.strictEqual(getDayOfWeekFromYMD('2026-11-06'), 5); // T6
+  assert.strictEqual(r.soNgayGsPhong, 1);
+  assert.strictEqual(r.soNgayGsVinh, 1);
+  assert.strictEqual(isVuQuocPhongName('Vũ Quốc Phong'), true);
+  assert.strictEqual(isHuynhDucVinhName('Huỳnh Đức Vịnh'), true);
+  assert.strictEqual(isVuQuocPhongName('Huỳnh Đức Vịnh'), false);
+});
+
 console.log('\n====================================================');
 console.log(`🏁 TEST RESULTS: ${passedTests}/${totalTests} TESTS PASSED (${Math.round((passedTests / totalTests) * 100)}%)`);
 console.log('====================================================');

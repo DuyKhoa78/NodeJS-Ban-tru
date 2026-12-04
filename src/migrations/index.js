@@ -520,6 +520,17 @@ const migrations = [
         console.warn('Migration 20261201_add_school_transition_to_cauhinh warning:', err.message);
       });
     }
+  },
+  {
+    id: '20261204_add_duoc_chon_to_chi_tiet_khoan_chi',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_ke_toan_chi_tiet_khoan_chi"
+        ADD COLUMN IF NOT EXISTS "duoc_chon" BOOLEAN NOT NULL DEFAULT true;
+      `).catch(err => {
+        console.warn('Migration 20261204_add_duoc_chon_to_chi_tiet_khoan_chi warning:', err.message);
+      });
+    }
   }
 ];
 

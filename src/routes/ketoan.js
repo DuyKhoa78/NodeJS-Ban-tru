@@ -18,6 +18,11 @@ const {
 } = require('../models');
 const { loginRequired, roleRequired } = require('../middleware/auth');
 const { checkAttendanceFinalizedForRange } = require('../utils/attendanceCheck');
+const {
+  computeGsBanTruStats,
+  isVuQuocPhongName,
+  isHuynhDucVinhName,
+} = require('../utils/gsBanTru');
 
 const router = express.Router();
 
@@ -331,7 +336,10 @@ async function recalculateKyTotals(kyId, transaction = null, singleNnId = null) 
     const nn = await KeToanNguoiNhan.findByPk(singleNnId, { transaction: t });
     if (nn) {
       const chiTiets = await KeToanChiTietKhoanChi.findAll({ where: { nguoi_nhan_id: nn.id }, transaction: t });
-      const nnTongTien = chiTiets.reduce((sum, ct) => sum + parseFloat(ct.thanh_tien || 0), 0);
+      const nnTongTien = chiTiets.reduce(
+        (sum, ct) => sum + (ct.duoc_chon === false ? 0 : (parseFloat(ct.thanh_tien) || 0)),
+        0
+      );
 
       const thanhToans = await KeToanThanhToanChiTiet.findAll({ where: { nguoi_nhan_id: nn.id }, transaction: t });
       const nnDaChi = thanhToans.reduce((sum, tt) => sum + parseFloat(tt.so_tien || 0), 0);
@@ -353,12 +361,22 @@ async function recalculateKyTotals(kyId, transaction = null, singleNnId = null) 
       );
     }
   } else {
-    // Tối ưu hóa: gom nhóm bằng SQL SUM (2 query duy nhất thay vì 87 queries)
+    // Tối ưu hóa: gom nhóm bằng SQL SUM (chỉ cộng các khoản đang được tích chọn duoc_chon != false)
     const [ctSums, ttSums, nguoiNhans] = await Promise.all([
       KeToanChiTietKhoanChi.findAll({
         attributes: [
           'nguoi_nhan_id',
-          [sequelize.fn('COALESCE', sequelize.fn('SUM', sequelize.col('thanh_tien')), 0), 'total_amount'],
+          [
+            sequelize.fn(
+              'COALESCE',
+              sequelize.fn(
+                'SUM',
+                sequelize.literal('CASE WHEN COALESCE("duoc_chon", true) THEN "thanh_tien" ELSE 0 END')
+              ),
+              0
+            ),
+            'total_amount',
+          ],
         ],
         where: { ky_id: kyId },
         group: ['nguoi_nhan_id'],
@@ -487,7 +505,9 @@ router.get('/ky-tong-hop/:id', ketoanViewOrAdmin, async (req, res) => {
 
         danhMucColumns.forEach((col) => {
           const ct = nn.chi_tiet_khoan_chi?.find((c) => c.ma_khoan_chi === col.ma_khoan_chi);
-          const amt = parseFloat(ct?.thanh_tien) || 0;
+          const duocChon = ct ? ct.duoc_chon !== false : true;
+          const rawAmt = parseFloat(ct?.thanh_tien) || 0;
+          const amt = duocChon ? rawAmt : 0;
           const soNgay = Math.round(parseFloat(ct?.so_ngay) || 0);
           const donGia = parseFloat(ct?.don_gia) || col.don_gia_mac_dinh;
 
@@ -503,6 +523,9 @@ router.get('/ky-tong-hop/:id', ketoanViewOrAdmin, async (req, res) => {
             tien_dieu_chinh: parseFloat(ct?.tien_dieu_chinh) || 0,
             ly_do_dieu_chinh: ct?.ly_do_dieu_chinh || '',
             thanh_tien: amt,
+            thanh_tien_goc: rawAmt,
+            duoc_chon: duocChon,
+            nguon_cap_nhat: ct?.nguon_cap_nhat || 'csdl_tu_dong',
             ghi_chu: ct?.ghi_chu || '',
           };
           columnTotals[col.ma_khoan_chi] += amt;
@@ -539,7 +562,11 @@ router.get('/ky-tong-hop/:id', ketoanViewOrAdmin, async (req, res) => {
       if (nguoiNhans.length > 0) {
         rows = nguoiNhans.map((nn, idx) => {
           const chiTietMap = {};
+          let computedRowTotal = 0;
           (nn.chi_tiet_khoan_chi || []).forEach((ct) => {
+            const duocChon = ct.duoc_chon !== false;
+            const rawAmt = parseFloat(ct.thanh_tien) || 0;
+            const amt = duocChon ? rawAmt : 0;
             chiTietMap[ct.ma_khoan_chi] = {
               id: ct.id,
               ma_khoan_chi: ct.ma_khoan_chi,
@@ -551,14 +578,18 @@ router.get('/ky-tong-hop/:id', ketoanViewOrAdmin, async (req, res) => {
               tien_nhap: parseFloat(ct.tien_nhap) || 0,
               tien_dieu_chinh: parseFloat(ct.tien_dieu_chinh) || 0,
               ly_do_dieu_chinh: ct.ly_do_dieu_chinh || '',
-              thanh_tien: parseFloat(ct.thanh_tien) || 0,
+              thanh_tien: amt,
+              thanh_tien_goc: rawAmt,
+              duoc_chon: duocChon,
+              nguon_cap_nhat: ct.nguon_cap_nhat || 'csdl_tu_dong',
               ghi_chu: ct.ghi_chu || '',
             };
             if (columnTotals[ct.ma_khoan_chi] !== undefined) {
-              columnTotals[ct.ma_khoan_chi] += parseFloat(ct.thanh_tien) || 0;
+              columnTotals[ct.ma_khoan_chi] += amt;
+              computedRowTotal += amt;
             }
           });
-          const tongTien = parseFloat(nn.tong_tien) || 0;
+          const tongTien = computedRowTotal || parseFloat(nn.tong_tien) || 0;
           const daThanhToan = parseFloat(nn.da_thanh_toan) || 0;
           return {
             id: nn.id,
@@ -824,7 +855,7 @@ const BASELINE_STAFF_ALLOWANCES = [
   { ho_ten: 'Huỳnh Đức Vịnh', so_tk: '0909930164' },
   { ho_ten: 'Lý Công Thành', so_tk: '060326149384' },
   { ho_ten: 'Nguyễn Thị Nhung', vs_bv: 2000000, so_tk: '060962014341' },
-  { ho_ten: 'Nguyễn Ngọc Cầm', vs_bv: 800000, so_tk: '06014646453' },
+  { ho_ten: 'Nguyễn Ngọc Cầm', so_tk: '06014646453' },
   { ho_ten: 'Mai Quỳnh Châu', so_tk: '060326378898' },
   { ho_ten: 'Huỳnh Duy Khoa', so_tk: '060818237416' },
   { ho_ten: 'Bùi Xuân Kim Sa', so_tk: '' },
@@ -907,6 +938,8 @@ async function fetchAttendanceSourceData(startDate, endDate) {
   const activeDatesSet = new Set();
   phanCongAn.forEach((pc) => activeDatesSet.add(pc.ngay));
   const soNgayBanTru = activeDatesSet.size;
+  const gsBanTruStats = computeGsBanTruStats(activeDatesSet, donGiaGsBanTru);
+  const { soNgayGsPhong, soNgayGsVinh } = gsBanTruStats;
 
   const anByGv = {};
   const seenAn = new Set();
@@ -1122,12 +1155,17 @@ async function fetchAttendanceSourceData(startDate, endDate) {
       gs_an = base.gs_an || 0;
     }
 
-    // 9. Giám sát bán trú (gs_ban_tru)
+    // 9. Giám sát bán trú (gs_ban_tru):
+    //    - Vũ Quốc Phong: Thứ 2, Thứ 3 × đơn giá (250.000đ/ngày)
+    //    - Huỳnh Đức Vịnh: Thứ 4, Thứ 5 × đơn giá (250.000đ/ngày)
     let gs_ban_tru = 0;
+    let so_ngay_gs_ban_tru = 0;
     if (isVuQuocPhong) {
-      gs_ban_tru = soNgayBanTru > 0 ? soNgayBanTru * donGiaGsBanTru : 4500000;
+      so_ngay_gs_ban_tru = soNgayGsPhong;
+      gs_ban_tru = soNgayGsPhong * donGiaGsBanTru;
     } else if (isHuynhDucVinh) {
-      gs_ban_tru = 9 * donGiaGsBanTru;
+      so_ngay_gs_ban_tru = soNgayGsVinh;
+      gs_ban_tru = soNgayGsVinh * donGiaGsBanTru;
     } else {
       gs_ban_tru = base.gs_ban_tru || 0;
     }
@@ -1152,6 +1190,7 @@ async function fetchAttendanceSourceData(startDate, endDate) {
         so_ca_an: anInfo?.so_ca_bt_an || 0,
         so_ca_gs_an: anInfo?.so_ca_gs_an || (isMaiQuynhChau ? soNgayBanTru : 0),
         so_ngay_ban_tru: soNgayBanTru,
+        so_ngay_gs_ban_tru,
       },
     };
   });
@@ -1168,7 +1207,79 @@ async function fetchAttendanceSourceData(startDate, endDate) {
     donGiaThietBi,
     donGiaGsAn,
     soNgayBanTru,
+    soNgayGsPhong,
+    soNgayGsVinh,
+    gsBanTruStats,
   };
+}
+
+// Tính toán giá trị chuẩn từ CSDL cho một khoản chi của 1 nhân sự
+function computeCategorySourceValues(maKhoanChi, cleanName, person, cat, rates) {
+  const {
+    donGiaAn,
+    donGiaNgu,
+    donGiaYTe,
+    donGiaGsBanTru,
+    donGiaThietBi,
+    donGiaGsAn,
+    soNgayBanTru,
+    soNgayGsPhong,
+    soNgayGsVinh,
+  } = rates;
+  const isMaiQuynhChau = cleanName.includes('mai quỳnh châu') || cleanName.includes('quỳnh châu') || cleanName === 'châu' || cleanName.endsWith(' châu');
+  const isNhatTan = cleanName.includes('nhật tân') || cleanName.includes('trần nhật tân');
+
+  let soNgay = 0;
+  let donGia = parseFloat(cat?.don_gia_mac_dinh) || 0;
+  let tienNguon = 0;
+  let tienNhap = 0;
+  const tanSuat = cat?.tan_suat || 'dinh_ky';
+
+  if (maKhoanChi === 'truc_phong') {
+    donGia = donGiaNgu || donGia || 180000;
+    soNgay = person?.counts?.so_ca_ngu || 0;
+    tienNguon = soNgay * donGia;
+  } else if (maKhoanChi === 'bt_an') {
+    donGia = donGiaAn || donGia || 100000;
+    tienNguon = person?.amounts?.bt_an || 0;
+    soNgay = isMaiQuynhChau ? 0 : (person?.counts?.so_ca_an || (tienNguon > 0 && donGia > 0 ? Math.round(tienNguon / donGia) : 0));
+  } else if (maKhoanChi === 'gs_an') {
+    donGia = donGiaGsAn || donGia || 100000;
+    tienNguon = person?.amounts?.gs_an || 0;
+    soNgay = isMaiQuynhChau
+      ? (soNgayBanTru || 0)
+      : (person?.counts?.so_ca_gs_an || (tienNguon > 0 && donGia > 0 ? Math.round(tienNguon / donGia) : 0));
+    if (tienNguon === 0 && soNgay > 0) tienNguon = soNgay * donGia;
+  } else if (maKhoanChi === 'thiet_bi') {
+    donGia = donGiaThietBi || donGia || 100000;
+    soNgay = isNhatTan ? (soNgayBanTru > 0 ? soNgayBanTru : 0) : 0;
+    tienNguon = person?.amounts?.thiet_bi || (soNgay * donGia);
+    if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
+  } else if (maKhoanChi === 'y_te') {
+    donGia = donGiaYTe || donGia || 70000;
+    soNgay = isMaiQuynhChau ? (soNgayBanTru > 0 ? soNgayBanTru : 0) : 0;
+    tienNguon = person?.amounts?.y_te || (soNgay * donGia);
+    if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
+  } else if (maKhoanChi === 'gs_ban_tru') {
+    donGia = donGiaGsBanTru || donGia || 250000;
+    if (isHuynhDucVinhName(cleanName)) {
+      soNgay = soNgayGsVinh;
+      tienNguon = soNgay * donGia;
+    } else if (isVuQuocPhongName(cleanName)) {
+      soNgay = soNgayGsPhong;
+      tienNguon = soNgay * donGia;
+    } else {
+      tienNguon = person?.amounts?.gs_ban_tru || 0;
+      if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
+    }
+  } else {
+    // Cột trực tiếp (vs_bv, tiep_nhan_vd, cap_nhat_tt)
+    tienNguon = person?.amounts?.[maKhoanChi] || 0;
+    tienNhap = tienNguon;
+  }
+
+  soNgay = Math.round(soNgay || 0);
+  return { soNgay, donGia, tienNguon, tienNhap, tanSuat };
 }
 
 // Tự động căn cứ vào CSDL và cập nhật toàn bộ công trực, phụ cấp cho kỳ nháp
@@ -1176,7 +1287,7 @@ async function ensureKyDataFromDb(ky) {
   if (!ky || ky.trang_thai === 'da_chot') return;
 
   const [
-    { sortedStaff, donGiaAn, donGiaNgu, donGiaYTe, donGiaGsBanTru, donGiaThietBi, donGiaGsAn, soNgayBanTru },
+    sourceData,
     allCategories,
     priorKy,
     existingNguoiNhans,
@@ -1206,6 +1317,7 @@ async function ensureKyDataFromDb(ky) {
     }),
   ]);
 
+  const { sortedStaff } = sourceData;
   const catMap = {};
   allCategories.forEach((c) => {
     catMap[c.ma_khoan_chi] = c;
@@ -1241,8 +1353,6 @@ async function ensureKyDataFromDb(ky) {
   for (let idx = 0; idx < sortedStaff.length; idx++) {
     const person = sortedStaff[idx];
     const clean = person.ho_ten.trim().toLowerCase();
-    const isMaiQuynhChau = clean.includes('mai quỳnh châu') || clean.includes('quỳnh châu') || clean === 'châu' || clean.endsWith(' châu');
-    const isNhatTan = clean.includes('nhật tân') || clean.includes('trần nhật tân');
     let nn = nnByName[clean];
 
     if (!nn) {
@@ -1276,64 +1386,40 @@ async function ensureKyDataFromDb(ky) {
 
     for (const maKhoanChi of Object.keys(catMap)) {
       const cat = catMap[maKhoanChi];
-      const prevCt = prevKyDetailsByPerson[clean]?.[maKhoanChi];
       let ct = ctMapByNnAndCol.get(`${nn.id}_${maKhoanChi}`);
 
-      // Nếu ô đã được sửa thủ công trong kỳ này, giữ nguyên (không ghi đè)
+      const sourceVals = computeCategorySourceValues(
+        maKhoanChi,
+        clean,
+        person,
+        cat,
+        sourceData
+      );
+      const { soNgay, donGia, tienNguon } = sourceVals;
+      let { tienNhap, tanSuat } = sourceVals;
+
+      // Kế thừa khoản nhập trực tiếp (thêm mới) đang ở chế độ Định kỳ từ kỳ trước khi tạo mới ô
+      const isCustomDirect =
+        (cat.loai_tinh === 'truc_tiep' || cat.loai_tinh === 'nhap_truc_tiep') &&
+        !['vs_bv', 'tiep_nhan_vd', 'cap_nhat_tt'].includes(maKhoanChi);
+      if (!ct && isCustomDirect && tienNhap === 0 && tienNguon === 0) {
+        const prevCt = prevKyDetailsByPerson[clean]?.[maKhoanChi];
+        const prevTanSuat = prevCt?.tan_suat || cat.tan_suat || 'dinh_ky';
+        const prevAmt = parseFloat(prevCt?.tien_nhap) || parseFloat(prevCt?.thanh_tien) || 0;
+        if (prevCt && prevTanSuat === 'dinh_ky' && prevAmt > 0) {
+          tienNhap = prevAmt;
+          tanSuat = 'dinh_ky';
+        }
+      }
+
+      // Nếu ô đã được sửa thủ công trong kỳ này: vẫn giữ nguyên giá trị sửa tay, chỉ cập nhật tiền nguồn CSDL để đối chiếu
       if (ct && (ct.nguon_cap_nhat === 'manual' || parseFloat(ct.tien_dieu_chinh) !== 0)) {
+        if (parseFloat(ct.tien_nguon) !== tienNguon) {
+          await ct.update({ tien_nguon: tienNguon });
+        }
         continue;
       }
 
-      let soNgay = 0;
-      let donGia = parseFloat(cat.don_gia_mac_dinh) || 0;
-      let tienNguon = 0;
-      let tienNhap = 0;
-      let tanSuat = cat.tan_suat || 'dinh_ky';
-
-      if (maKhoanChi === 'truc_phong') {
-        donGia = donGiaNgu || parseFloat(cat.don_gia_mac_dinh) || 180000;
-        soNgay = person.counts.so_ca_ngu || 0;
-        tienNguon = soNgay * donGia;
-      } else if (maKhoanChi === 'bt_an') {
-        donGia = donGiaAn || parseFloat(cat.don_gia_mac_dinh) || 100000;
-        tienNguon = person.amounts.bt_an || 0;
-        soNgay = isMaiQuynhChau ? 0 : (person.counts.so_ca_an || (tienNguon > 0 && donGia > 0 ? Math.round(tienNguon / donGia) : 0));
-      } else if (maKhoanChi === 'gs_an') {
-        donGia = donGiaGsAn || parseFloat(cat.don_gia_mac_dinh) || 100000;
-        tienNguon = person.amounts.gs_an || 0;
-        soNgay = isMaiQuynhChau
-          ? (soNgayBanTru || 0)
-          : (person.counts.so_ca_gs_an || (tienNguon > 0 && donGia > 0 ? Math.round(tienNguon / donGia) : 0));
-        if (tienNguon === 0 && soNgay > 0) tienNguon = soNgay * donGia;
-      } else if (maKhoanChi === 'thiet_bi') {
-        donGia = donGiaThietBi || parseFloat(cat.don_gia_mac_dinh) || 100000;
-        soNgay = isNhatTan ? (soNgayBanTru > 0 ? soNgayBanTru : 0) : 0;
-        tienNguon = person.amounts.thiet_bi || (soNgay * donGia);
-        if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
-      } else if (maKhoanChi === 'y_te') {
-        donGia = donGiaYTe || parseFloat(cat.don_gia_mac_dinh) || 70000;
-        soNgay = isMaiQuynhChau ? (soNgayBanTru > 0 ? soNgayBanTru : 0) : 0;
-        tienNguon = person.amounts.y_te || (soNgay * donGia);
-        if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
-      } else if (maKhoanChi === 'gs_ban_tru') {
-        donGia = donGiaGsBanTru || parseFloat(cat.don_gia_mac_dinh) || 250000;
-        if (clean.includes('đức vịnh')) {
-          soNgay = 9;
-          tienNguon = 9 * donGia;
-        } else if (clean.includes('quốc phong')) {
-          soNgay = soNgayBanTru > 0 ? soNgayBanTru : 0;
-          tienNguon = soNgay * donGia;
-        } else {
-          tienNguon = person.amounts.gs_ban_tru || 0;
-          if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
-        }
-      } else {
-        // Cột trực tiếp (vs_bv, tiep_nhan_vd, cap_nhat_tt)
-        tienNguon = person.amounts[maKhoanChi] || 0;
-        tienNhap = tienNguon;
-      }
-
-      soNgay = Math.round(soNgay || 0);
       const thanhTien = tienNhap > 0 ? tienNhap : tienNguon;
 
       if (ct) {
@@ -1416,6 +1502,8 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
       donGiaYTe,
       donGiaGsBanTru,
       soNgayBanTru,
+      soNgayGsPhong,
+      soNgayGsVinh,
     } = await fetchAttendanceSourceData(startDate, endDate);
 
     // Lấy danh mục khoản chi
@@ -1475,6 +1563,8 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
           donGiaYTe,
           donGiaGsBanTru,
           soNgayBanTru,
+          soNgayGsPhong,
+          soNgayGsVinh,
           diffCount: previewDiffs.length,
           diffs: previewDiffs,
         },
@@ -1547,30 +1637,33 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
           } else if (maKhoanChi === 'y_te') {
             newSoNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : 0;
           } else if (maKhoanChi === 'gs_ban_tru') {
-            if (clean.includes('đức vịnh')) {
-              newSoNgay = 9;
-            } else if (clean.includes('quốc phong')) {
-              newSoNgay = soNgayBanTru || 0;
+            if (isHuynhDucVinhName(clean)) {
+              newSoNgay = soNgayGsVinh;
+            } else if (isVuQuocPhongName(clean)) {
+              newSoNgay = soNgayGsPhong;
             }
           }
 
           if (ct) {
             const tienDieuChinh = parseFloat(ct.tien_dieu_chinh) || 0;
             const newThanhTien = newTienNguon + tienDieuChinh;
+            const updatePayload = {
+              tien_nguon: newTienNguon,
+              thanh_tien: newThanhTien,
+              so_ngay: newSoNgay,
+              nguon_cap_nhat: 'dong_bo_bao_cao',
+            };
+            if (maKhoanChi === 'gs_ban_tru') {
+              updatePayload.don_gia = donGiaGsBanTru;
+              updatePayload.tien_nhap = 0;
+            }
             if (
               parseFloat(ct.tien_nguon) !== newTienNguon ||
               parseFloat(ct.thanh_tien) !== newThanhTien ||
-              Math.round(parseFloat(ct.so_ngay) || 0) !== newSoNgay
+              Math.round(parseFloat(ct.so_ngay) || 0) !== newSoNgay ||
+              (maKhoanChi === 'gs_ban_tru' && (parseFloat(ct.tien_nhap) !== 0 || ct.nguon_cap_nhat === 'manual'))
             ) {
-              await ct.update(
-                {
-                  tien_nguon: newTienNguon,
-                  thanh_tien: newThanhTien,
-                  so_ngay: newSoNgay,
-                  nguon_cap_nhat: 'dong_bo_bao_cao',
-                },
-                { transaction: t }
-              );
+              await ct.update(updatePayload, { transaction: t });
             }
           } else if (newTienNguon > 0) {
             toCreateCts.push({
@@ -1798,6 +1891,7 @@ const handleUpdateChiTietKhoan = async (req, res) => {
     const tien_dieu_chinh = req.body.tien_dieu_chinh !== undefined ? req.body.tien_dieu_chinh : req.body.so_tien_dieu_chinh;
     const ly_do_dieu_chinh = req.body.ly_do_dieu_chinh;
     const ghi_chu = req.body.ghi_chu;
+    const resetAuto = req.body.reset_auto === true;
 
     if (!targetNnId || !targetMaKhoanChi) {
       await t.rollback();
@@ -1824,7 +1918,9 @@ const handleUpdateChiTietKhoan = async (req, res) => {
     const loaiTinh = dm?.loai_tinh || ct?.loai_tinh || 'truc_tiep';
 
     const cleanName = (nn.ho_ten || '').trim().toLowerCase();
-    const isHuynhDucVinh = cleanName.includes('huỳnh đức vịnh') || cleanName.includes('đức vịnh');
+    const isVuQuocPhong = isVuQuocPhongName(cleanName);
+    const isHuynhDucVinh = isHuynhDucVinhName(cleanName);
+    const isGsBanTruAssignee = isVuQuocPhong || isHuynhDucVinh;
 
     // 3 cột khóa bảo vệ từ CSDL chấm công thực tế (Super Admin có toàn quyền can thiệp khi có sai sót)
     const STRICT_LOCKED_CATEGORIES = ['truc_phong', 'bt_an', 'gs_an'];
@@ -1841,16 +1937,16 @@ const handleUpdateChiTietKhoan = async (req, res) => {
       return res.status(400).json({ ok: false, error: errorMsg });
     }
 
-    // Riêng khoản gs_ban_tru: cho phép Huỳnh Đức Vịnh hoặc Super Admin chỉnh sửa
-    if (targetMaKhoanChi === 'gs_ban_tru' && !isHuynhDucVinh && !isSuperAdmin) {
+    // Riêng khoản gs_ban_tru: cho phép nhân sự được phân công GS bán trú (Vũ Quốc Phong - T2,3; Huỳnh Đức Vịnh - T4,5) hoặc Super Admin chỉnh sửa
+    if (targetMaKhoanChi === 'gs_ban_tru' && !isGsBanTruAssignee && !isSuperAdmin) {
       await t.rollback();
       return res.status(400).json({
         ok: false,
-        error: 'Khoản "Giám sát bán trú" được tính tự động từ CSDL nghiệp vụ, chỉ cho phép chỉnh sửa với nhân sự được phân công đặc biệt (Huỳnh Đức Vịnh) hoặc Quản trị viên cấp cao.',
+        error: 'Khoản "Giám sát bán trú" được tính tự động theo lịch trực (Vũ Quốc Phong: Thứ 2, 3; Huỳnh Đức Vịnh: Thứ 4, 5), chỉ cho phép chỉnh sửa đối với nhân sự phụ trách hoặc Quản trị viên cấp cao.',
       });
     }
 
-    if (!isHuynhDucVinh && !isSuperAdmin && loaiTinh.startsWith('nguon_')) {
+    if (!isGsBanTruAssignee && !isSuperAdmin && loaiTinh.startsWith('nguon_')) {
       await t.rollback();
       return res.status(400).json({
         ok: false,
@@ -1876,6 +1972,45 @@ const handleUpdateChiTietKhoan = async (req, res) => {
     }
 
     const tan_suat = req.body.tan_suat;
+    const reqDuocChon = req.body.duoc_chon !== undefined ? Boolean(req.body.duoc_chon) : (ct ? ct.duoc_chon !== false : true);
+
+    // Nếu người dùng chọn "Lấy tự động theo ngày": khôi phục hoàn toàn số ngày & thành tiền từ CSDL
+    if (resetAuto) {
+      const sourceData = await fetchAttendanceSourceData(ky.tu_ngay, ky.den_ngay);
+      const matchedPerson = sourceData.sortedStaff.find(
+        (p) => p.ho_ten.trim().toLowerCase() === cleanName
+      );
+      const autoVals = computeCategorySourceValues(
+        targetMaKhoanChi,
+        cleanName,
+        matchedPerson,
+        dm,
+        sourceData
+      );
+      const autoThanhTien = autoVals.tienNhap > 0 ? autoVals.tienNhap : autoVals.tienNguon;
+      if (ct) {
+        await ct.update(
+          {
+            loai_tinh: loaiTinh,
+            tan_suat: tan_suat !== undefined ? tan_suat : (ct.tan_suat || autoVals.tanSuat || 'dinh_ky'),
+            so_ngay: autoVals.soNgay,
+            don_gia: autoVals.donGia,
+            tien_nguon: autoVals.tienNguon,
+            tien_nhap: autoVals.tienNhap,
+            tien_dieu_chinh: 0,
+            ly_do_dieu_chinh: '',
+            thanh_tien: Math.max(0, autoThanhTien),
+            nguon_cap_nhat: 'csdl_tu_dong',
+            duoc_chon: reqDuocChon,
+            ghi_chu: ghi_chu !== undefined ? ghi_chu : ct.ghi_chu,
+          },
+          { transaction: t }
+        );
+      }
+      await recalculateKyTotals(ky.id, t, nn.id);
+      await t.commit();
+      return res.json({ ok: true, data: ct });
+    }
 
     if (ct) {
       await ct.update(
@@ -1884,11 +2019,12 @@ const handleUpdateChiTietKhoan = async (req, res) => {
           tan_suat: tan_suat !== undefined ? tan_suat : (ct.tan_suat || dm?.tan_suat || 'dinh_ky'),
           so_ngay: effectiveSoNgay,
           don_gia: effectiveDonGia,
-          tien_nhap: effectiveTienNhap,
+          tien_nhap: (loaiTinh === 'so_ngay_don_gia' || loaiTinh === 'ngay_don_gia') ? 0 : effectiveTienNhap,
           tien_dieu_chinh: effectiveDieuChinh,
           ly_do_dieu_chinh: ly_do_dieu_chinh !== undefined ? ly_do_dieu_chinh : ct.ly_do_dieu_chinh,
           thanh_tien: Math.max(0, thanhTien),
           nguon_cap_nhat: 'manual',
+          duoc_chon: reqDuocChon,
           ghi_chu: ghi_chu !== undefined ? ghi_chu : ct.ghi_chu,
         },
         { transaction: t }
@@ -1910,6 +2046,7 @@ const handleUpdateChiTietKhoan = async (req, res) => {
           ly_do_dieu_chinh: ly_do_dieu_chinh || '',
           thanh_tien: Math.max(0, thanhTien),
           nguon_cap_nhat: 'manual',
+          duoc_chon: reqDuocChon,
           ghi_chu: ghi_chu || '',
         },
         { transaction: t }
@@ -1935,6 +2072,52 @@ router.post(
   ketoanOrAdmin,
   handleUpdateChiTietKhoan
 );
+
+// PATCH / PUT /api/ketoan/ky-tong-hop/:id/chi-tiet-khoan/toggle-chon
+// Tích chọn / bỏ chọn 1 ô khoản chi cụ thể của 1 người (bỏ chọn => không tính vào Tổng cộng, In, Excel/PDF, Chốt kỳ)
+const handleToggleChiTietChon = async (req, res) => {
+  const t = await sequelize.transaction();
+  try {
+    const ky = await KeToanKyTongHop.findByPk(req.params.id, { transaction: t });
+    if (!ky) {
+      await t.rollback();
+      return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ tổng hợp' });
+    }
+    const isSuperAdmin = isSuperAdminUser(req);
+    if (ky.trang_thai === 'da_chot' && !isSuperAdmin) {
+      await t.rollback();
+      return res.status(400).json({ ok: false, error: 'Kỳ đã chốt, chỉ Quản trị viên cấp cao mới có quyền thay đổi' });
+    }
+
+    const { nguoi_nhan_id, ma_khoan_chi, duoc_chon } = req.body;
+    if (!nguoi_nhan_id || !ma_khoan_chi) {
+      await t.rollback();
+      return res.status(400).json({ ok: false, error: 'Thiếu thông tin người nhận hoặc mã khoản chi' });
+    }
+
+    const ct = await KeToanChiTietKhoanChi.findOne({
+      where: { nguoi_nhan_id, ky_id: ky.id, ma_khoan_chi },
+      transaction: t,
+    });
+    if (!ct) {
+      await t.rollback();
+      return res.status(404).json({ ok: false, error: 'Không tìm thấy khoản chi cần cập nhật' });
+    }
+
+    const nextChon = duoc_chon !== undefined ? Boolean(duoc_chon) : ct.duoc_chon === false;
+    await ct.update({ duoc_chon: nextChon }, { transaction: t });
+    await recalculateKyTotals(ky.id, t, nguoi_nhan_id);
+    await t.commit();
+
+    return res.json({ ok: true, data: ct });
+  } catch (err) {
+    await t.rollback();
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+};
+
+router.patch('/ky-tong-hop/:id/chi-tiet-khoan/toggle-chon', ketoanOrAdmin, handleToggleChiTietChon);
+router.put('/ky-tong-hop/:id/chi-tiet-khoan/toggle-chon', ketoanOrAdmin, handleToggleChiTietChon);
 
 // POST /api/ketoan/ky-tong-hop/:id/sao-chep
 // Sao chép từ kỳ trước: chọn kỳ nguồn, chọn người nhận, chọn khoản chi (bỏ qua khoản chi 1 lần đã chi)
@@ -2023,8 +2206,9 @@ router.post('/ky-tong-hop/:id/sao-chep', ketoanOrAdmin, async (req, res) => {
         if (selectedKhoanChiSet && !selectedKhoanChiSet.has(srcCt.ma_khoan_chi)) continue;
 
         const dm = dmMap[srcCt.ma_khoan_chi];
-        // Bỏ qua khoản chi 1 lần đã chi trong kỳ trước
-        if (srcCt.tan_suat === 'mot_lan' || srcCt.tan_suat === '1_lan' || dm?.tan_suat === 'mot_lan') {
+        const effectiveSrcTanSuat = srcCt.tan_suat || dm?.tan_suat || 'dinh_ky';
+        // Bỏ qua khoản chi 1 lần / phát sinh đã chi trong kỳ trước
+        if (effectiveSrcTanSuat === 'mot_lan' || effectiveSrcTanSuat === '1_lan' || effectiveSrcTanSuat === 'phat_sinh') {
           let destCt = await KeToanChiTietKhoanChi.findOne({
             where: { nguoi_nhan_id: destNn.id, ma_khoan_chi: srcCt.ma_khoan_chi },
             transaction: t,
@@ -2147,19 +2331,24 @@ router.get('/ky-tong-hop/:id/preview-chot', ketoanViewOrAdmin, async (req, res) 
     sortedStaff.forEach((p) => {
       const clean = p.ho_ten.trim().toLowerCase();
       const existingNn = nnByName[clean];
-      const isHuynhDucVinh = clean.includes('huỳnh đức vịnh') || clean.includes('đức vịnh');
 
       dmList.forEach((col) => {
         let amt = p.amounts[col.ma_khoan_chi] || 0;
         const isStrictLocked = STRICT_LOCKED_COLS.includes(col.ma_khoan_chi);
-        const isHuynhDucVinhGs = isHuynhDucVinh && col.ma_khoan_chi === 'gs_ban_tru';
         const existingCt = existingNn?.chi_tiet_khoan_chi?.find((c) => c.ma_khoan_chi === col.ma_khoan_chi);
 
         if (!isStrictLocked && existingCt) {
           const tienDieuChinh = parseFloat(existingCt.tien_dieu_chinh) || 0;
-          if (isHuynhDucVinhGs || existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0 || (existingCt.thanh_tien !== null && existingCt.thanh_tien !== undefined)) {
-            amt = parseFloat(existingCt.thanh_tien) !== undefined && existingCt.thanh_tien !== null ? parseFloat(existingCt.thanh_tien) : amt;
+          const isGsBanTruCol = col.ma_khoan_chi === 'gs_ban_tru';
+          const shouldPreserveExisting = isGsBanTruCol
+            ? (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0)
+            : (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0 || (existingCt.thanh_tien !== null && existingCt.thanh_tien !== undefined));
+          if (shouldPreserveExisting) {
+            amt = existingCt.thanh_tien !== undefined && existingCt.thanh_tien !== null ? parseFloat(existingCt.thanh_tien) : amt;
           }
+        }
+        if (existingCt && existingCt.duoc_chon === false) {
+          amt = 0;
         }
         tongTien += amt;
       });
@@ -2249,7 +2438,7 @@ const handleChotKy = async (req, res) => {
     }));
 
     // 2. Tính toán và lưu snapshot dữ liệu người nhận và chi tiết khoản chi vào CSDL
-    const { sortedStaff, soNgayBanTru } = await fetchAttendanceSourceData(tuNgayChot, denNgayChot);
+    const { sortedStaff, soNgayBanTru, soNgayGsPhong, soNgayGsVinh } = await fetchAttendanceSourceData(tuNgayChot, denNgayChot);
     let totalAll = 0;
 
     for (let idx = 0; idx < sortedStaff.length; idx++) {
@@ -2276,7 +2465,6 @@ const handleChotKy = async (req, res) => {
       let rowTotal = 0;
       for (const col of dmList) {
         const isStrictLocked = ['truc_phong', 'bt_an', 'gs_an'].includes(col.ma_khoan_chi);
-        const isHuynhDucVinhGs = (cleanName.includes('huỳnh đức vịnh') || cleanName.includes('đức vịnh')) && col.ma_khoan_chi === 'gs_ban_tru';
 
         let amt = p.amounts[col.ma_khoan_chi] || 0;
         let soNgay = 0;
@@ -2291,7 +2479,9 @@ const handleChotKy = async (req, res) => {
         } else if (col.ma_khoan_chi === 'y_te') {
           soNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : 0;
         } else if (col.ma_khoan_chi === 'gs_ban_tru') {
-          soNgay = isHuynhDucVinhGs ? 9 : (cleanName.includes('quốc phong') ? (soNgayBanTru || 0) : 0);
+          soNgay = isHuynhDucVinhName(cleanName)
+            ? soNgayGsVinh
+            : (isVuQuocPhongName(cleanName) ? soNgayGsPhong : 0);
         }
         let donGia = col.don_gia_mac_dinh;
         let tienNhap = 0;
@@ -2309,14 +2499,21 @@ const handleChotKy = async (req, res) => {
           lyDoDieuChinh = existingCt.ly_do_dieu_chinh || '';
           tanSuat = existingCt.tan_suat || tanSuat;
 
-          if (isHuynhDucVinhGs || existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0 || (existingCt.thanh_tien !== null && existingCt.thanh_tien !== undefined)) {
-            amt = parseFloat(existingCt.thanh_tien) !== undefined ? parseFloat(existingCt.thanh_tien) : amt;
-            soNgay = parseFloat(existingCt.so_ngay) !== undefined && existingCt.so_ngay !== null ? parseFloat(existingCt.so_ngay) : soNgay;
-            donGia = parseFloat(existingCt.don_gia) !== undefined && existingCt.don_gia !== null ? parseFloat(existingCt.don_gia) : donGia;
+          const isGsBanTruCol = col.ma_khoan_chi === 'gs_ban_tru';
+          const shouldPreserveExisting = isGsBanTruCol
+            ? (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0)
+            : (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0 || (existingCt.thanh_tien !== null && existingCt.thanh_tien !== undefined));
+
+          if (shouldPreserveExisting) {
+            amt = existingCt.thanh_tien !== undefined && existingCt.thanh_tien !== null ? parseFloat(existingCt.thanh_tien) : amt;
+            soNgay = existingCt.so_ngay !== undefined && existingCt.so_ngay !== null ? parseFloat(existingCt.so_ngay) : soNgay;
+            donGia = existingCt.don_gia !== undefined && existingCt.don_gia !== null ? parseFloat(existingCt.don_gia) : donGia;
           }
         }
 
-        rowTotal += amt;
+        const isCellSelected = existingCt ? existingCt.duoc_chon !== false : true;
+        const effectiveRowAmt = isCellSelected ? amt : 0;
+        rowTotal += effectiveRowAmt;
 
         if (existingCt) {
           await existingCt.update({
@@ -2327,6 +2524,7 @@ const handleChotKy = async (req, res) => {
             tien_dieu_chinh: tienDieuChinh,
             ly_do_dieu_chinh: lyDoDieuChinh,
             thanh_tien: amt,
+            duoc_chon: isCellSelected,
             tan_suat: tanSuat,
             ghi_chu: existingCt.ghi_chu || '',
           });
@@ -2345,6 +2543,7 @@ const handleChotKy = async (req, res) => {
             tien_dieu_chinh: tienDieuChinh,
             ly_do_dieu_chinh: lyDoDieuChinh,
             thanh_tien: amt,
+            duoc_chon: true,
             tan_suat: tanSuat,
             ghi_chu: existingCt?.ghi_chu || '',
           });
@@ -2677,62 +2876,33 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
       thu_tu_hien_thi: c.thu_tu_hien_thi,
     }));
 
-    let exportRows = [];
-    if (ky.trang_thai === 'da_chot') {
-      const nguoiNhans = await KeToanNguoiNhan.findAll({
-        where: { ky_id: ky.id },
-        order: [['stt', 'ASC'], ['ho_ten', 'ASC']],
-        include: [{ model: KeToanChiTietKhoanChi, as: 'chi_tiet_khoan_chi' }],
-      });
-      exportRows = nguoiNhans.map((nn, idx) => {
-        const ctMap = {};
-        (nn.chi_tiet_khoan_chi || []).forEach((c) => {
-          ctMap[c.ma_khoan_chi] = parseFloat(c.thanh_tien) || 0;
-        });
-        const stk = (nn.so_tai_khoan && String(nn.so_tai_khoan).trim() !== '-' && String(nn.so_tai_khoan).trim() !== '—') ? String(nn.so_tai_khoan).trim() : '';
-        const gc = (nn.ghi_chu && String(nn.ghi_chu).trim() !== '-' && String(nn.ghi_chu).trim() !== '—') ? String(nn.ghi_chu).trim() : '';
-        return {
-          stt: idx + 1,
-          ho_ten: nn.ho_ten,
-          ctMap,
-          rowTotal: parseFloat(nn.tong_tien) || 0,
-          so_tai_khoan: stk,
-          ghi_chu: gc,
-        };
-      });
-    } else {
-      // Khi chưa chốt: Xuất dữ liệu đồng bộ tức thì trực tiếp từ CSDL Chấm công (nhanh, chính xác 100%)
-      const { sortedStaff } = await fetchAttendanceSourceData(ky.tu_ngay, ky.den_ngay);
-      const existingNguoiNhans = await KeToanNguoiNhan.findAll({ where: { ky_id: ky.id } });
-      const nnByName = {};
-      existingNguoiNhans.forEach((nn) => {
-        nnByName[nn.ho_ten.trim().toLowerCase()] = nn;
-      });
-
-      exportRows = sortedStaff.map((p, idx) => {
-        const clean = p.ho_ten.trim().toLowerCase();
-        const existingNn = nnByName[clean];
-        const ctMap = {};
-        let rowTotal = 0;
-        danhMucColumns.forEach((col) => {
-          const val = p.amounts[col.ma_khoan_chi] || 0;
-          ctMap[col.ma_khoan_chi] = val;
-          rowTotal += val;
-        });
-        const rawStk = existingNn?.so_tai_khoan || p.so_tai_khoan || '';
-        const stk = (rawStk && String(rawStk).trim() !== '-' && String(rawStk).trim() !== '—') ? String(rawStk).trim() : '';
-        const rawGc = existingNn?.ghi_chu || '';
-        const gc = (rawGc && String(rawGc).trim() !== '-' && String(rawGc).trim() !== '—') ? String(rawGc).trim() : '';
-        return {
-          stt: idx + 1,
-          ho_ten: p.ho_ten,
-          ctMap,
-          rowTotal,
-          so_tai_khoan: stk,
-          ghi_chu: gc,
-        };
-      });
+    if (ky.trang_thai !== 'da_chot') {
+      await ensureKyDataFromDb(ky);
     }
+    const nguoiNhans = await KeToanNguoiNhan.findAll({
+      where: { ky_id: ky.id },
+      order: [['stt', 'ASC'], ['id', 'ASC']],
+      include: [{ model: KeToanChiTietKhoanChi, as: 'chi_tiet_khoan_chi' }],
+    });
+    const exportRows = nguoiNhans.map((nn, idx) => {
+      const ctMap = {};
+      let rowTotal = 0;
+      (nn.chi_tiet_khoan_chi || []).forEach((c) => {
+        const val = c.duoc_chon === false ? 0 : (parseFloat(c.thanh_tien) || 0);
+        ctMap[c.ma_khoan_chi] = val;
+        rowTotal += val;
+      });
+      const stk = (nn.so_tai_khoan && String(nn.so_tai_khoan).trim() !== '-' && String(nn.so_tai_khoan).trim() !== '—') ? String(nn.so_tai_khoan).trim() : '';
+      const gc = (nn.ghi_chu && String(nn.ghi_chu).trim() !== '-' && String(nn.ghi_chu).trim() !== '—') ? String(nn.ghi_chu).trim() : '';
+      return {
+        stt: idx + 1,
+        ho_ten: nn.ho_ten,
+        ctMap,
+        rowTotal,
+        so_tai_khoan: stk,
+        ghi_chu: gc,
+      };
+    });
 
     const { resolveSchoolInfoForDate } = require('../utils/schoolInfo');
     const cauHinh = await CauHinhHeThong.findOne();

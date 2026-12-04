@@ -65,6 +65,12 @@ const KeToanChiTietKhoanChi = sequelize.define('KeToanChiTietKhoanChi', {
     defaultValue: 'manual',
     comment: 'manual | nguon_truc_ngu | nguon_truc_an | copy_ky_truoc',
   },
+  duoc_chon: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: true,
+    comment: 'true = tính vào tổng chi trả/in/xuất; false = tích bỏ chọn tạm thời',
+  },
   ghi_chu: {
     type: DataTypes.TEXT,
     allowNull: true,
