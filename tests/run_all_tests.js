@@ -450,6 +450,55 @@ it('TongHopChiTra permission allows only Super Admin and Ke Toan (blocks sub-adm
   }
 });
 
+const { resolveDirectInheritance } = require('../src/utils/directAllowance');
+
+it('resolveDirectInheritance carries forward dinh_ky allowances for both built-in and custom direct cols, skips mot_lan, and respects zeroed/unchecked prior rows', () => {
+  const capNhatCat = { ma_khoan_chi: 'cap_nhat_tt', loai_tinh: 'truc_tiep', tan_suat: 'dinh_ky' };
+  const customCat = { ma_khoan_chi: 'quanliphanmembantru', loai_tinh: 'truc_tiep', tan_suat: 'dinh_ky' };
+
+  // Mai Quynh Chau cap_nhat_tt = 300k dinh_ky -> inherited to next month with note
+  const chauCapNhat = resolveDirectInheritance(
+    capNhatCat,
+    { tien_nhap: 300000, thanh_tien: 300000, tan_suat: 'dinh_ky', duoc_chon: true, ghi_chu: 'Công tác kiểm tra VS cuối buổi' },
+    { tienNguon: 0, tienNhap: 0, tanSuat: 'dinh_ky' }
+  );
+  assert.strictEqual(chauCapNhat.tienNhap, 300000);
+  assert.strictEqual(chauCapNhat.tanSuat, 'dinh_ky');
+  assert.strictEqual(chauCapNhat.ghiChu, 'Công tác kiểm tra VS cuối buổi');
+
+  // Mai Quynh Chau custom dinh_ky = 1.500.000 -> inherited
+  const chauCustom = resolveDirectInheritance(
+    customCat,
+    { tien_nhap: 1500000, thanh_tien: 1500000, tan_suat: 'dinh_ky', duoc_chon: true, ghi_chu: '' },
+    { tienNguon: 0, tienNhap: 0, tanSuat: 'dinh_ky' }
+  );
+  assert.strictEqual(chauCustom.tienNhap, 1500000);
+
+  // Tran Nhat Thien Thanh edited from baseline 1M -> 700k dinh_ky -> keeps 700k
+  const thanhEdit = resolveDirectInheritance(
+    capNhatCat,
+    { tien_nhap: 700000, thanh_tien: 700000, tan_suat: 'dinh_ky', duoc_chon: true },
+    { tienNguon: 1000000, tienNhap: 1000000, tanSuat: 'dinh_ky' }
+  );
+  assert.strictEqual(thanhEdit.tienNhap, 700000);
+
+  // Tran Ba Lam zeroed to 0 in prior month -> stays 0 (does not resurrect baseline 700k)
+  const lamZero = resolveDirectInheritance(
+    capNhatCat,
+    { tien_nhap: 0, thanh_tien: 0, tan_suat: 'dinh_ky', duoc_chon: true },
+    { tienNguon: 700000, tienNhap: 700000, tanSuat: 'dinh_ky' }
+  );
+  assert.strictEqual(lamZero.tienNhap, 0);
+
+  // One-time mot_lan = 300k in prior month -> resets to 0 next month
+  const haOneTime = resolveDirectInheritance(
+    capNhatCat,
+    { tien_nhap: 300000, thanh_tien: 300000, tan_suat: 'mot_lan', duoc_chon: true },
+    { tienNguon: 0, tienNhap: 0, tanSuat: 'dinh_ky' }
+  );
+  assert.strictEqual(haOneTime.tienNhap, 0);
+});
+
 console.log('\n====================================================');
 console.log(`🏁 TEST RESULTS: ${passedTests}/${totalTests} TESTS PASSED (${Math.round((passedTests / totalTests) * 100)}%)`);
 console.log('====================================================');

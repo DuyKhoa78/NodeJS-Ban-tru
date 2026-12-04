@@ -23,6 +23,7 @@ const {
     isVuQuocPhongName,
     isHuynhDucVinhName,
 } = require('../utils/gsBanTru');
+const { resolveDirectInheritance } = require('../utils/directAllowance');
 
 const router = express.Router();
 
@@ -1408,22 +1409,14 @@ async function ensureKyDataFromDb(ky) {
                 cat,
                 sourceData
             );
-            const { soNgay, donGia, tienNguon } = sourceVals;
-            let { tienNhap, tanSuat } = sourceVals;
-
-            // Kế thừa khoản nhập trực tiếp (thêm mới) đang ở chế độ Định kỳ từ kỳ trước khi tạo mới ô
-            const isCustomDirect =
-                (cat.loai_tinh === 'truc_tiep' || cat.loai_tinh === 'nhap_truc_tiep') &&
-                !['vs_bv', 'tiep_nhan_vd', 'cap_nhat_tt'].includes(maKhoanChi);
-            if (!ct && isCustomDirect && tienNhap === 0 && tienNguon === 0) {
-                const prevCt = prevKyDetailsByPerson[clean]?.[maKhoanChi];
-                const prevTanSuat = prevCt?.tan_suat || cat.tan_suat || 'dinh_ky';
-                const prevAmt = parseFloat(prevCt?.tien_nhap) || parseFloat(prevCt?.thanh_tien) || 0;
-                if (prevCt && prevTanSuat === 'dinh_ky' && prevAmt > 0) {
-                    tienNhap = prevAmt;
-                    tanSuat = 'dinh_ky';
-                }
-            }
+            const { soNgay, donGia } = sourceVals;
+            const prevCt = prevKyDetailsByPerson[clean]?.[maKhoanChi];
+            const directRes = resolveDirectInheritance(cat, prevCt, sourceVals);
+            const tienNguon = directRes.tienNguon;
+            const tienNhap = directRes.tienNhap;
+            const tanSuat = directRes.tanSuat;
+            const inheritedGhiChu = directRes.ghiChu;
+            const targetNguonCapNhat = directRes.inherited ? 'ke_thua_dinh_ky' : 'csdl_tu_dong';
 
             // Nếu ô đã được sửa thủ công trong kỳ này: vẫn giữ nguyên giá trị sửa tay, chỉ cập nhật tiền nguồn CSDL để đối chiếu
             if (ct && (ct.nguon_cap_nhat === 'manual' || parseFloat(ct.tien_dieu_chinh) !== 0)) {
@@ -1436,23 +1429,29 @@ async function ensureKyDataFromDb(ky) {
             const thanhTien = tienNhap > 0 ? tienNhap : tienNguon;
 
             if (ct) {
+                const needGhiChuSync = Boolean(inheritedGhiChu && !ct.ghi_chu);
                 if (
                     Math.round(parseFloat(ct.so_ngay) || 0) !== soNgay ||
                     parseFloat(ct.don_gia) !== donGia ||
                     parseFloat(ct.tien_nguon) !== tienNguon ||
                     parseFloat(ct.tien_nhap) !== tienNhap ||
                     parseFloat(ct.thanh_tien) !== thanhTien ||
-                    ct.tan_suat !== tanSuat
+                    ct.tan_suat !== tanSuat ||
+                    needGhiChuSync
                 ) {
-                    await ct.update({
+                    const updateData = {
                         so_ngay: soNgay,
                         don_gia: donGia,
                         tien_nguon: tienNguon,
                         tien_nhap: tienNhap,
                         thanh_tien: thanhTien,
                         tan_suat: tanSuat,
-                        nguon_cap_nhat: 'csdl_tu_dong',
-                    });
+                        nguon_cap_nhat: targetNguonCapNhat,
+                    };
+                    if (needGhiChuSync) {
+                        updateData.ghi_chu = inheritedGhiChu;
+                    }
+                    await ct.update(updateData);
                     anyChanged = true;
                 }
             } else if (thanhTien > 0 || soNgay > 0) {
@@ -1469,7 +1468,8 @@ async function ensureKyDataFromDb(ky) {
                     tien_dieu_chinh: 0,
                     thanh_tien: thanhTien,
                     tan_suat: tanSuat,
-                    nguon_cap_nhat: 'csdl_tu_dong',
+                    nguon_cap_nhat: targetNguonCapNhat,
+                    ghi_chu: inheritedGhiChu,
                 });
             }
         }
@@ -1637,6 +1637,15 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
 
                     const newTienNguon = person.amounts[maKhoanChi] || 0;
                     let ct = ctMapByNnAndCol.get(`${nn.id}_${maKhoanChi}`);
+
+                    // Không ghi đè các khoản phụ cấp nhập trực tiếp đã chỉnh tay hoặc kế thừa định kỳ từ kỳ trước
+                    if (
+                        (cat.loai_tinh === 'truc_tiep' || cat.loai_tinh === 'nhap_truc_tiep') &&
+                        ct &&
+                        (ct.nguon_cap_nhat === 'manual' || ct.nguon_cap_nhat === 'ke_thua_dinh_ky')
+                    ) {
+                        continue;
+                    }
 
                     let newSoNgay = ct ? Math.round(parseFloat(ct.so_ngay) || 0) : 0;
                     if (maKhoanChi === 'truc_phong') {
