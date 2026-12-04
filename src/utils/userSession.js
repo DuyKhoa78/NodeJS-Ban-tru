@@ -45,6 +45,7 @@ function buildSessionUser(user) {
     can_diem_danh:        isAdmin || isHocVu || isGiaoVien,
     can_quan_ly_danh_muc: isAdmin || isQuanLy,
     can_quan_tri:         isAdmin,
+    can_ke_toan_chi_tra:  Boolean(user.is_superuser === true || user.role === 'super_admin' || isKeToan),
   };
 }
 

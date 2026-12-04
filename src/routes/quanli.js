@@ -759,7 +759,7 @@ router.post('/api/hocsinh/import/', loginRequired, roleRequired('admin'), handle
 // ═══════════════════════════════════════════════════════════════════
 
 /** GET /api/giaovien/ - Danh sách toàn bộ giáo viên */
-router.get('/api/giaovien/', loginRequired, roleRequired('admin', 'quan_ly'), async (req, res) => {
+router.get('/api/giaovien/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan'), async (req, res) => {
   try {
     const { page = 1, limit = 1000 } = req.query;
     const offset = (page - 1) * limit;
@@ -807,8 +807,10 @@ router.get('/api/giaovien/', loginRequired, roleRequired('admin', 'quan_ly'), as
       if (!seenCa.has(key)) { seenCa.add(key); caMap[c.ma_gv_id] = (caMap[c.ma_gv_id] || 0) + 1; }
     });
 
+    const isKeToanOnly = req.user?.role === 'ke_toan' && !req.user?.is_superuser;
     const data = rows.map(gv => {
       const gvJson = gv.toJSON();
+      if (isKeToanOnly) delete gvJson.ma_bao_mat;
       return {
         ...gvJson,
         ca_thang: caMap[gv.id] || 0,

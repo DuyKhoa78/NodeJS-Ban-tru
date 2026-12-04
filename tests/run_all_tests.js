@@ -408,6 +408,48 @@ it('buildRequiredShiftRooms skips Ca Ngu (loai_truc=1) by default while enforcin
   assert.ok(reqWithSleep.has('2026-09-23_1_D41'));
 });
 
+const { buildSessionUser } = require('../src/utils/userSession');
+const { roleRequired } = require('../src/middleware/auth');
+
+it('TongHopChiTra permission allows only Super Admin and Ke Toan (blocks sub-admin, quan_ly, hoc_vu, giao_vien)', () => {
+  const mw = roleRequired('ke_toan', 'super_admin');
+  const evalAccess = (userObj) => {
+    let allowed = false;
+    let statusCode = 200;
+    const req = { path: '/api/ketoan/ky-tong-hop', user: buildSessionUser(userObj) };
+    const res = {
+      status(c) { statusCode = c; return this; },
+      json() { return this; },
+    };
+    mw(req, res, () => { allowed = true; });
+    return { allowed, statusCode, canFlag: req.user.can_ke_toan_chi_tra };
+  };
+
+  // Super Admin (admin + is_superuser=true) -> ALLOWED
+  const superAdminRes = evalAccess({ id: 1, username: 'admin', role: 'admin', is_superuser: true, is_active: true });
+  assert.strictEqual(superAdminRes.allowed, true);
+  assert.strictEqual(superAdminRes.canFlag, true);
+
+  // Ke Toan (role='ke_toan') -> ALLOWED
+  const keToanRes = evalAccess({ id: 10, username: 'cam', role: 'ke_toan', is_superuser: false, is_active: true });
+  assert.strictEqual(keToanRes.allowed, true);
+  assert.strictEqual(keToanRes.canFlag, true);
+
+  // Sub-admin (role='admin', is_superuser=false) -> BLOCKED (403)
+  const subAdminRes = evalAccess({ id: 7, username: 'chaumq', role: 'admin', is_superuser: false, is_active: true });
+  assert.strictEqual(subAdminRes.allowed, false);
+  assert.strictEqual(subAdminRes.statusCode, 403);
+  assert.strictEqual(subAdminRes.canFlag, false);
+
+  // Quan ly, Hoc vu, Giao vien -> BLOCKED (403)
+  for (const r of ['quan_ly', 'hoc_vu', 'giao_vien']) {
+    const res = evalAccess({ id: 99, username: r, role: r, is_superuser: false, is_active: true });
+    assert.strictEqual(res.allowed, false);
+    assert.strictEqual(res.statusCode, 403);
+    assert.strictEqual(res.canFlag, false);
+  }
+});
+
 console.log('\n====================================================');
 console.log(`🏁 TEST RESULTS: ${passedTests}/${totalTests} TESTS PASSED (${Math.round((passedTests / totalTests) * 100)}%)`);
 console.log('====================================================');

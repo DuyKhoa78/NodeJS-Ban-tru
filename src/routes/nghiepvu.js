@@ -4838,7 +4838,7 @@ router.get('/api/baocao/luong-gv/', loginRequired, roleRequired('admin', 'quan_l
 });
 
 /** GET /api/baocao/cong-an-chi-tiet/?tu_ngay=&den_ngay= - Bảng tính công ăn bán trú chi tiết theo ngày lấy từ CSDL */
-router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
         let start = req.query.tu_ngay;
         let end = req.query.den_ngay;
@@ -5204,7 +5204,7 @@ router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('admin',
 });
 
 /** GET /api/baocao/ky-truc/ - Danh sách các kỳ trực giáo viên kèm trạng thái thanh toán */
-router.get('/api/baocao/ky-truc/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.get('/api/baocao/ky-truc/', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
         let list = await KyTrucGV.findAll({ order: [['tu_ngay', 'ASC']] });
         if (list.length === 0) {
@@ -5260,7 +5260,7 @@ router.get('/api/baocao/ky-truc/', loginRequired, roleRequired('admin', 'quan_ly
 });
 
 /** GET /api/baocao/ky-truc/:id/preview-chot - Xem trước số liệu trước khi chốt kỳ */
-router.get('/api/baocao/ky-truc/:id/preview-chot', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.get('/api/baocao/ky-truc/:id/preview-chot', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
         const ky = await KyTrucGV.findByPk(req.params.id);
         if (!ky) return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ trực' });
@@ -5305,7 +5305,7 @@ router.get('/api/baocao/ky-truc/:id/preview-chot', loginRequired, roleRequired('
 });
 
 /** POST /api/baocao/ky-truc/:id/chot - Chốt kỳ hiện tại và mở kỳ mới bắt đầu từ ngày kế tiếp */
-router.post('/api/baocao/ky-truc/:id/chot', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.post('/api/baocao/ky-truc/:id/chot', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
         const ky = await KyTrucGV.findByPk(req.params.id);
         if (!ky) return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ trực' });
@@ -5448,7 +5448,7 @@ router.post('/api/baocao/ky-truc/:id/chot', loginRequired, roleRequired('admin',
 });
 
 /** POST /api/baocao/ky-truc/:id/mo-lai - Mở lại kỳ trực đã chốt (đồng bộ với Kế toán) */
-router.post('/api/baocao/ky-truc/:id/mo-lai', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.post('/api/baocao/ky-truc/:id/mo-lai', loginRequired, roleRequired('super_admin'), async (req, res) => {
     try {
         const ky = await KyTrucGV.findByPk(req.params.id);
         if (!ky) return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ trực' });
@@ -5508,7 +5508,7 @@ router.post('/api/baocao/ky-truc/:id/mo-lai', loginRequired, roleRequired('admin
 });
 
 /** GET /api/baocao/ky-truc/:id/chi-tiet - Chi tiết bảng lương, công trực và các phiếu thanh toán của kỳ */
-router.get('/api/baocao/ky-truc/:id/chi-tiet', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.get('/api/baocao/ky-truc/:id/chi-tiet', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
         const ky = await KyTrucGV.findByPk(req.params.id);
         if (!ky) return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ trực' });
@@ -5592,7 +5592,7 @@ router.get('/api/baocao/ky-truc/:id/chi-tiet', loginRequired, roleRequired('admi
 });
 
 /** POST /api/baocao/ky-truc/:id/thanh-toan - Thực hiện thanh toán tiền trực (từng giáo viên hoặc tất cả) */
-router.post('/api/baocao/ky-truc/:id/thanh-toan', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.post('/api/baocao/ky-truc/:id/thanh-toan', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
         const ky = await KyTrucGV.findByPk(req.params.id);
         if (!ky) return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ trực' });
@@ -5757,7 +5757,7 @@ router.post('/api/baocao/thanh-toan/:id/huy', loginRequired, roleRequired('admin
 });
 
 /** GET /api/baocao/thong-ke-luong-gv/ - Thống kê tiền trực linh hoạt theo khoảng ngày tùy chọn */
-router.get('/api/baocao/thong-ke-luong-gv/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
+router.get('/api/baocao/thong-ke-luong-gv/', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
         const { tu_ngay, den_ngay } = req.query;
         if (!tu_ngay || !den_ngay) {
