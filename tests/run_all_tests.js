@@ -268,7 +268,7 @@ it('CSV column limit rejects files with > 30 columns', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n📌 5. Testing Attendance Lock Range Boundaries');
 
-const { resolveEffectiveCheckRange } = require('../src/utils/attendanceCheck');
+const { resolveEffectiveCheckRange, buildRequiredShiftRooms } = require('../src/utils/attendanceCheck');
 
 it('resolveEffectiveCheckRange keeps exact [start, end] for Nov 2026 without spilling into Dec 2026', () => {
   const r = resolveEffectiveCheckRange('2026-11-01', '2026-11-30', {
@@ -389,6 +389,23 @@ it('computeGsBanTruStats deduplicates dates, ignores Fri/Sat/Sun, and matches na
   assert.strictEqual(isVuQuocPhongName('Vũ Quốc Phong'), true);
   assert.strictEqual(isHuynhDucVinhName('Huỳnh Đức Vịnh'), true);
   assert.strictEqual(isVuQuocPhongName('Huỳnh Đức Vịnh'), false);
+});
+
+it('buildRequiredShiftRooms skips Ca Ngu (loai_truc=1) by default while enforcing Ca An (loai_truc=0, nhiem_vu=0)', () => {
+  const activePhongs = [{ ma_phong: 'P3' }, { ma_phong: 'D41' }, { ma_phong: 'D12' }];
+  const phanCongs = [
+    { ngay: '2026-09-23', loai_truc: 0, ma_phong_id: 'P3', nhiem_vu: 0 },
+    { ngay: '2026-09-23', loai_truc: 0, ma_phong_id: 'P3', nhiem_vu: 1 }, // Giam sat an - khong tinh khoa
+    { ngay: '2026-09-23', loai_truc: 1, ma_phong_id: 'D41', nhiem_vu: 0 },
+    { ngay: '2026-09-28', loai_truc: 1, ma_phong_id: 'D12', nhiem_vu: 0 },
+  ];
+  const reqDefault = buildRequiredShiftRooms(activePhongs, phanCongs, []);
+  assert.strictEqual(reqDefault.size, 1);
+  assert.ok(reqDefault.has('2026-09-23_0_P3'));
+
+  const reqWithSleep = buildRequiredShiftRooms(activePhongs, phanCongs, [], { includeSleep: true });
+  assert.strictEqual(reqWithSleep.size, 3);
+  assert.ok(reqWithSleep.has('2026-09-23_1_D41'));
 });
 
 console.log('\n====================================================');

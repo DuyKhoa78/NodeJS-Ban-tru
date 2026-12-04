@@ -111,15 +111,46 @@ function resolveEffectiveCheckRange(start, end, options = {}) {
 }
 
 /**
+ * Lọc danh sách các lượt (ngày, ca trực, phòng) bắt buộc phải chốt điểm danh thủ công.
+ * Quy định nghiệp vụ: Ca Ngủ (loai_truc = 1) không bắt buộc chốt để không chặn chốt kỳ / báo cáo
+ * (trừ khi truyền { includeSleep: true }).
+ */
+function buildRequiredShiftRooms(activePhongs, phanCongs, cauhinhNgays, options = {}) {
+  const { specificDates = null, includeSleep = false } = options || {};
+  const activePhongSet = new Set(activePhongs.map(p => p.ma_phong));
+  const nghiSet = new Set(cauhinhNgays.filter(c => c.is_nghi).map(c => c.ngay));
+  const specificSet = Array.isArray(specificDates) && specificDates.length > 0 ? new Set(specificDates) : null;
+
+  const requiredShiftRooms = new Map();
+  phanCongs.forEach(pc => {
+    if (!includeSleep && Number(pc.loai_truc) === 1) return;
+    if (!activePhongSet.has(pc.ma_phong_id)) return;
+    if (nghiSet.has(pc.ngay)) return;
+    if (specificSet && !specificSet.has(pc.ngay)) return;
+    if (Number(pc.loai_truc) === 0 && Number(pc.nhiem_vu) !== 0) return;
+    const key = `${pc.ngay}_${pc.loai_truc}_${pc.ma_phong_id}`;
+    if (!requiredShiftRooms.has(key)) {
+      requiredShiftRooms.set(key, {
+        ngay: pc.ngay,
+        loai_truc: pc.loai_truc,
+        ma_phong_id: pc.ma_phong_id,
+      });
+    }
+  });
+  return requiredShiftRooms;
+}
+
+/**
  * Kiểm tra tất cả các phòng đang hoạt động có lịch trực trong khoảng ngày [start, end]
  * đã được chốt điểm danh thủ công hay chưa.
  *
  * @param {string} start - YYYY-MM-DD
  * @param {string} end - YYYY-MM-DD
  * @param {object} options
- * @param {number|null} options.loaiTruc - 0 (chỉ Ca Ăn), 1 (chỉ Ca Ngủ), null (cả 2 ca)
+ * @param {number|null} options.loaiTruc - 0 (chỉ Ca Ăn), 1 (chỉ Ca Ngủ), null (mặc định kiểm tra Ca Ăn; kèm Ca Ngủ nếu includeSleep=true)
  * @param {{year: number, month: number}|null} options.targetMonth - Tháng mặc định nếu thiếu start/end
  * @param {string[]|null} options.specificDates - Nếu chỉ kiểm tra các ngày cụ thể trong [start, end]
+ * @param {boolean} options.includeSleep - Có bắt buộc kiểm tra Ca Ngủ hay không (mặc định false - bỏ qua Ca Ngủ)
  */
 async function checkAttendanceFinalizedForRange(start, end, options = {}) {
   const { PhanCongTrucGV, DiemDanhPhong, CauHinhNgay, Phong } = require('../models');
@@ -127,16 +158,32 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
     loaiTruc = null,
     targetMonth = null,
     specificDates = null,
+    includeSleep = false,
   } = options;
 
   const { effectiveStart, effectiveEnd } = resolveEffectiveCheckRange(start, end, { targetMonth });
+
+  if (!includeSleep && loaiTruc === 1) {
+    return {
+      ok: true,
+      effectiveStart,
+      effectiveEnd,
+      unfinalized_count: 0,
+      unfinalized_days_count: 0,
+      unfinalized: [],
+      summary_by_date: [],
+      error_message: null,
+    };
+  }
+
+  const queryLoaiTruc = (loaiTruc === 0 || loaiTruc === 1) ? loaiTruc : (!includeSleep ? 0 : null);
 
   const pcWhere = {
     ngay: { [Op.between]: [effectiveStart, effectiveEnd] },
     xac_nhan_truc: { [Op.ne]: false },
   };
-  if (loaiTruc === 0 || loaiTruc === 1) {
-    pcWhere.loai_truc = loaiTruc;
+  if (queryLoaiTruc === 0 || queryLoaiTruc === 1) {
+    pcWhere.loai_truc = queryLoaiTruc;
   }
 
   const [activePhongs, phanCongs, cauhinhNgays, diemDanhPhongs] = await Promise.all([
@@ -158,15 +205,11 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
     DiemDanhPhong.findAll({
       where: {
         ngay: { [Op.between]: [effectiveStart, effectiveEnd] },
-        ...(loaiTruc === 0 || loaiTruc === 1 ? { loai_truc: loaiTruc } : {}),
+        ...(queryLoaiTruc === 0 || queryLoaiTruc === 1 ? { loai_truc: queryLoaiTruc } : {}),
       },
       raw: true,
     }),
   ]);
-
-  const activePhongSet = new Set(activePhongs.map(p => p.ma_phong));
-  const nghiSet = new Set(cauhinhNgays.filter(c => c.is_nghi).map(c => c.ngay));
-  const specificSet = Array.isArray(specificDates) && specificDates.length > 0 ? new Set(specificDates) : null;
 
   // Map trạng thái chốt theo key `${ngay}_${loai_truc}_${ma_phong_id}`
   const ddpMap = new Map();
@@ -175,23 +218,9 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
   });
 
   // Tập hợp các cặp (ngay, loai_truc, ma_phong_id) cần phải chốt điểm danh
-  // Lưu ý:
-  // - Chỉ tính phòng đang hoạt động (dang_dung = true)
-  // - Ca ăn (loai_truc = 0) chỉ tính các phòng có phân công Điểm danh (nhiem_vu = 0)
-  const requiredShiftRooms = new Map();
-  phanCongs.forEach(pc => {
-    if (!activePhongSet.has(pc.ma_phong_id)) return;
-    if (nghiSet.has(pc.ngay)) return;
-    if (specificSet && !specificSet.has(pc.ngay)) return;
-    if (pc.loai_truc === 0 && Number(pc.nhiem_vu) !== 0) return;
-    const key = `${pc.ngay}_${pc.loai_truc}_${pc.ma_phong_id}`;
-    if (!requiredShiftRooms.has(key)) {
-      requiredShiftRooms.set(key, {
-        ngay: pc.ngay,
-        loai_truc: pc.loai_truc,
-        ma_phong_id: pc.ma_phong_id,
-      });
-    }
+  const requiredShiftRooms = buildRequiredShiftRooms(activePhongs, phanCongs, cauhinhNgays, {
+    specificDates,
+    includeSleep,
   });
 
   const unfinalized = [];
@@ -277,5 +306,6 @@ module.exports = {
   getRelatedMonthBounds,
   resolveEffectiveCheckRange,
   evaluateRoomChotStatus,
+  buildRequiredShiftRooms,
   checkAttendanceFinalizedForRange,
 };
