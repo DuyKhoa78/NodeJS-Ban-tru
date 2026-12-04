@@ -1,5 +1,4 @@
 const NodeCache = require('node-cache');
-const { StaffUser } = require('../models');
 const { buildSessionUser } = require('../utils/userSession');
 const { verifyToken } = require('../utils/token');
 
@@ -30,6 +29,7 @@ async function attachUser(req, res, next) {
       try {
         let sessionUser = userAuthCache.get(String(uid));
         if (!sessionUser) {
+          const { StaffUser } = require('../models');
           const user = await StaffUser.findByPk(uid);
           if (user && user.is_active) {
             sessionUser = buildSessionUser(user);
@@ -60,6 +60,7 @@ async function attachUser(req, res, next) {
   // 2. Fallback: Kiểm tra Session Cookie
   if (req.session && req.session.userId && !req.user) {
     try {
+      const { StaffUser } = require('../models');
       const user = await StaffUser.findByPk(req.session.userId);
       if (user && user.is_active) {
         const sessionUser = buildSessionUser(user);
