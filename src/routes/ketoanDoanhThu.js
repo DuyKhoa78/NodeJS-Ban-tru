@@ -412,6 +412,7 @@ router.get('/doanh-thu/tong-quan', ketoanOrAdmin, async (req, res) => {
             chi_bp_truc_tiep: 0,
             chi_gvcn: 0,
             chi_khac: 0,
+            cong_chi: 0,
             con_lai_phat_sinh: 0,
             ton_dau: tonDau,
             so_du_luy_ke: tonDau,
@@ -488,6 +489,7 @@ router.get('/doanh-thu/tong-quan', ketoanOrAdmin, async (req, res) => {
             totals.chi_bp_truc_tiep += calc.chi_bp_truc_tiep;
             totals.chi_gvcn += calc.chi_gvcn;
             totals.chi_khac += calc.chi_khac;
+            totals.cong_chi += calc.cong_chi;
             totals.con_lai_phat_sinh += calc.con_lai;
 
             monthsResult.push({

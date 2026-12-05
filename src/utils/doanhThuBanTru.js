@@ -298,13 +298,14 @@ function calculateDoanhThuMonthRow({
     // Cột 7: DVPVBT (65%) = Cột 5 - Cột 6 (= Cột 5 × 65%)
     const dvpvbt65 = doanhThuTinhThuNhap - qlbt35;
 
-    // 3 khoản chi trong DVPVBT: Chi BP trực tiếp, Chi trả GVCN, Chi khác
+    // 3 khoản chi trong DVPVBT: Chi BP trực tiếp, Chi GVCN, Chi khác -> Cộng chi
     const bpTrucTiep = Math.max(0, Math.round(parseFloat(chiBpTrucTiep) || 0));
     const gvcn = Math.max(0, Math.round(parseFloat(chiGvcn) || 0));
     const khac = Math.max(0, Math.round(parseFloat(chiKhac) || 0));
+    const congChi = bpTrucTiep + gvcn + khac;
 
-    const hasActivity = hsThucThu > 0 || doanhThu > 0 || bpTrucTiep > 0 || gvcn > 0 || khac > 0;
-    const conLai = hasActivity ? dvpvbt65 - bpTrucTiep - gvcn - khac : 0;
+    const hasActivity = hsThucThu > 0 || doanhThu > 0 || congChi > 0;
+    const conLai = hasActivity ? dvpvbt65 - congChi : 0;
 
     return {
         so_hs_cuoi_thang: Number(soHsCuoiThang || 0),
@@ -320,6 +321,7 @@ function calculateDoanhThuMonthRow({
         chi_bp_truc_tiep: bpTrucTiep,
         chi_gvcn: gvcn,
         chi_khac: khac,
+        cong_chi: congChi,
         con_lai: conLai,
         has_activity: hasActivity,
     };
