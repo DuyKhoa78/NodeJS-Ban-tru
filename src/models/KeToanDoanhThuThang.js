@@ -21,7 +21,22 @@ const KeToanDoanhThuThang = sequelize.define(
             type: DataTypes.INTEGER,
             allowNull: false,
         },
+        so_hs_thuc_thu: {
+            type: DataTypes.INTEGER,
+            allowNull: false,
+            defaultValue: 0,
+        },
         tien_thu_thuc_te: {
+            type: DataTypes.DECIMAL(15, 2),
+            allowNull: false,
+            defaultValue: 0,
+        },
+        chi_vat_dung_vs: {
+            type: DataTypes.DECIMAL(15, 2),
+            allowNull: false,
+            defaultValue: 0,
+        },
+        chi_dien_nuoc: {
             type: DataTypes.DECIMAL(15, 2),
             allowNull: false,
             defaultValue: 0,

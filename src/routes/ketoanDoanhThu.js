@@ -403,11 +403,13 @@ router.get('/doanh-thu/tong-quan', ketoanOrAdmin, async (req, res) => {
         const monthsResult = [];
         const totals = {
             so_hs_trung_binh: 0,
+            tong_so_hs_thuc_thu: 0,
             tien_thu_thuc_te: 0,
+            thue_2: 0,
+            tien_sau_thue: 0,
             qlbt_35: 0,
             dvpvbt_65: 0,
             chi_bp_truc_tiep: 0,
-            thue_2: 0,
             chi_gvcn: 0,
             chi_khac: 0,
             con_lai_phat_sinh: 0,
@@ -420,7 +422,14 @@ router.get('/doanh-thu/tong-quan', ketoanOrAdmin, async (req, res) => {
 
         for (const m of schoolMonths) {
             const saved = dtMap[m.key] || null;
-            const tienThu = saved ? parseFloat(saved.tien_thu_thuc_te) || 0 : 0;
+            const rawSavedTienThu = saved ? parseFloat(saved.tien_thu_thuc_te) || 0 : 0;
+            const savedSoHsThucThu = saved ? Math.max(0, parseInt(saved.so_hs_thuc_thu, 10) || 0) : 0;
+            const soHsThucThu =
+                savedSoHsThucThu > 0
+                    ? savedSoHsThucThu
+                    : rawSavedTienThu > 0 && donGiaBanTru > 0
+                        ? Math.round(rawSavedTienThu / donGiaBanTru)
+                        : 0;
             const chiKhac = saved ? parseFloat(saved.chi_khac) || 0 : 0;
             const isCompletedMonth = m.last_day <= maxAllowedDate;
             const hsStats = isCompletedMonth
@@ -454,7 +463,8 @@ router.get('/doanh-thu/tong-quan', ketoanOrAdmin, async (req, res) => {
             }
 
             const calc = calculateDoanhThuMonthRow({
-                tienThuThucTe: isCompletedMonth ? tienThu : 0,
+                soHsThucThu: isCompletedMonth ? soHsThucThu : 0,
+                tienThuThucTe: isCompletedMonth ? soHsThucThu * donGiaBanTru : 0,
                 chiBpTrucTiep,
                 chiGvcn,
                 chiKhac: isCompletedMonth ? chiKhac : 0,
@@ -469,11 +479,13 @@ router.get('/doanh-thu/tong-quan', ketoanOrAdmin, async (req, res) => {
                 sumHsActiveMonths += hsStats.totalHs;
             }
 
+            totals.tong_so_hs_thuc_thu += calc.so_hs_thuc_thu;
             totals.tien_thu_thuc_te += calc.tien_thu_thuc_te;
+            totals.thue_2 += calc.thue_2;
+            totals.tien_sau_thue += calc.tien_sau_thue;
             totals.qlbt_35 += calc.qlbt_35;
             totals.dvpvbt_65 += calc.dvpvbt_65;
             totals.chi_bp_truc_tiep += calc.chi_bp_truc_tiep;
-            totals.thue_2 += calc.thue_2;
             totals.chi_gvcn += calc.chi_gvcn;
             totals.chi_khac += calc.chi_khac;
             totals.con_lai_phat_sinh += calc.con_lai;
@@ -566,6 +578,8 @@ router.put('/doanh-thu/thang', ketoanOrAdmin, async (req, res) => {
         const user = req.user || {};
         const userName = user.fullname || user.username || 'Kế toán';
 
+        const cfg = await ensureNamHocConfig(namHoc);
+        const donGiaBanTru = parseFloat(cfg.don_gia_ban_tru) || DEFAULT_DON_GIA_BAN_TRU;
         const maxAllowedInfo = await getReportMaxAllowedDate();
         const maxAllowedDate = maxAllowedInfo.maxAllowedDate;
 
@@ -575,7 +589,7 @@ router.put('/doanh-thu/thang', ketoanOrAdmin, async (req, res) => {
                 {
                     nam: req.body.nam,
                     thang: req.body.thang,
-                    tien_thu_thuc_te: req.body.tien_thu_thuc_te,
+                    so_hs_thuc_thu: req.body.so_hs_thuc_thu,
                     chi_khac: req.body.chi_khac,
                     ghi_chu: req.body.ghi_chu,
                 },
@@ -587,11 +601,12 @@ router.put('/doanh-thu/thang', ketoanOrAdmin, async (req, res) => {
             if (!nam || !thang || thang < 1 || thang > 12) continue;
 
             const lastDay = getLastDayOfMonthYMD(nam, thang);
-            const tienThu = Math.max(0, Math.round(parseFloat(item.tien_thu_thuc_te) || 0));
-            const chiKhac = Math.max(0, Math.round(parseFloat(item.chi_khac) || 0));
+            const soHsThucThu = Math.max(0, Math.round(parseInt(item.so_hs_thuc_thu, 10) || 0));
+            const tienThu = Math.round(soHsThucThu * donGiaBanTru);
+            const chiKhacTotal = Math.max(0, Math.round(parseFloat(item.chi_khac) || 0));
 
             if (lastDay > maxAllowedDate) {
-                if (tienThu > 0 || chiKhac > 0) {
+                if (soHsThucThu > 0 || chiKhacTotal > 0) {
                     await t.rollback();
                     return res.status(400).json({
                         ok: false,
@@ -608,8 +623,9 @@ router.put('/doanh-thu/thang', ketoanOrAdmin, async (req, res) => {
                     nam_hoc: namHoc,
                     nam,
                     thang,
+                    so_hs_thuc_thu: soHsThucThu,
                     tien_thu_thuc_te: tienThu,
-                    chi_khac: chiKhac,
+                    chi_khac: chiKhacTotal,
                     ghi_chu: ghiChu || '',
                     nguoi_cap_nhat_id: user.id || null,
                     nguoi_cap_nhat_ten: userName,
@@ -619,11 +635,14 @@ router.put('/doanh-thu/thang', ketoanOrAdmin, async (req, res) => {
 
             if (!created) {
                 const upd = {
+                    so_hs_thuc_thu: soHsThucThu,
                     tien_thu_thuc_te: tienThu,
                     nguoi_cap_nhat_id: user.id || null,
                     nguoi_cap_nhat_ten: userName,
                 };
-                if (item.chi_khac !== undefined) upd.chi_khac = chiKhac;
+                if (item.chi_khac !== undefined) {
+                    upd.chi_khac = chiKhacTotal;
+                }
                 if (ghiChu !== undefined) upd.ghi_chu = ghiChu;
                 await row.update(upd, { transaction: t });
             }
@@ -672,13 +691,22 @@ router.get('/doanh-thu/bql', ketoanOrAdmin, async (req, res) => {
         }
 
         const membersModel = await ensureBqlForMonth(namHoc, reqNam, reqThang, bankLookup);
-        const doanhThuThang = dtRow ? parseFloat(dtRow.tien_thu_thuc_te) || 0 : 0;
+        const donGiaBanTru = parseFloat(cfg.don_gia_ban_tru) || DEFAULT_DON_GIA_BAN_TRU;
+        const savedSoHsThucThu = dtRow ? Math.max(0, parseInt(dtRow.so_hs_thuc_thu, 10) || 0) : 0;
+        const doanhThuThang =
+            savedSoHsThucThu > 0
+                ? Math.round(savedSoHsThucThu * donGiaBanTru)
+                : dtRow
+                    ? parseFloat(dtRow.tien_thu_thuc_te) || 0
+                    : 0;
         const tyLeQlbt = parseFloat(cfg.ty_le_qlbt) || DEFAULT_TY_LE_QLBT;
+        const tyLeThue = cfg.ty_le_thue !== undefined && cfg.ty_le_thue !== null ? parseFloat(cfg.ty_le_thue) : DEFAULT_TY_LE_THUE;
 
         const calc = calculateBqlPayouts(
             doanhThuThang,
             tyLeQlbt,
-            membersModel.map((m) => m.toJSON())
+            membersModel.map((m) => m.toJSON()),
+            tyLeThue
         );
 
         const chotCheck = await checkAttendanceFinalizedForRange(

@@ -657,6 +657,23 @@ const migrations = [
         console.warn('Migration 20261205_create_ke_toan_doanh_thu_bql_gvcn warning:', err.message);
       });
     }
+  },
+  {
+    id: '20261205_add_thuc_thu_vat_dung_dien_nuoc_to_doanh_thu_thang',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_ke_toan_doanh_thu_thang"
+          ADD COLUMN IF NOT EXISTS "so_hs_thuc_thu" INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS "chi_vat_dung_vs" NUMERIC(15, 2) NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS "chi_dien_nuoc" NUMERIC(15, 2) NOT NULL DEFAULT 0;
+
+        UPDATE "core_ke_toan_doanh_thu_thang"
+          SET "chi_vat_dung_vs" = "chi_khac"
+          WHERE "chi_vat_dung_vs" = 0 AND "chi_dien_nuoc" = 0 AND "chi_khac" > 0;
+      `).catch(err => {
+        console.warn('Migration 20261205_add_thuc_thu_vat_dung_dien_nuoc_to_doanh_thu_thang warning:', err.message);
+      });
+    }
   }
 ];
 

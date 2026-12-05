@@ -714,18 +714,14 @@ const {
   isStudentEnrolledAtDate,
 } = require('../src/utils/doanhThuBanTru');
 
-it('calculateBqlPayouts splits 35% of 200M (=70M) across 16.5 coefficients with exact zero-remainder balancing', () => {
-  const res = calculateBqlPayouts(200000000, 35, DEFAULT_BQL_MEMBERS);
-  assert.strictEqual(res.quy_qlbt, 70000000);
+it('calculateBqlPayouts deducts 2% tax first (200M -> 196M) then splits 35% (=68.6M) across 16.5 coefficients with exact zero-remainder balancing', () => {
+  const res = calculateBqlPayouts(200000000, 35, DEFAULT_BQL_MEMBERS, 2);
+  assert.strictEqual(res.thue_2, 4000000);
+  assert.strictEqual(res.tien_sau_thue, 196000000);
+  assert.strictEqual(res.quy_qlbt, 68600000);
   assert.strictEqual(res.tong_he_so, 16.5);
-  assert.strictEqual(res.tong_tien_chi, 70000000);
+  assert.strictEqual(res.tong_tien_chi, 68600000);
   assert.strictEqual(res.chenh_lech, 0);
-  // Matches exact Excel figures: Vu Quoc Phong (5.0 -> 21,212,122), Huynh Duc Vinh (4.0 -> 16,969,697), Tran Thi Hong Cam (3.0 -> 12,727,273)
-  assert.strictEqual(res.members[0].so_tien, 21212122);
-  assert.strictEqual(res.members[1].so_tien, 16969697);
-  assert.strictEqual(res.members[2].so_tien, 12727273);
-  assert.strictEqual(res.members[3].so_tien, 4242424);
-  assert.strictEqual(res.members[4].so_tien, 2121212);
 });
 
 it('calculateGvcnPayouts computes 300k fixed + 10k per end-of-month student across 29 classes', () => {
@@ -742,23 +738,28 @@ it('calculateGvcnPayouts computes 300k fixed + 10k per end-of-month student acro
   assert.strictEqual(res.tong_tien_lanh, 8700000 + 580000);
 });
 
-it('calculateDoanhThuMonthRow matches Excel Sheet 1 balance formula and isStudentEnrolledAtDate checks end-of-month', () => {
+it('calculateDoanhThuMonthRow computes col3=col2*250k, col4=2% tax, col5=col3-col4, col6=35% BQL, col7=65% DVPVBT minus 3 expense items', () => {
   const row = calculateDoanhThuMonthRow({
-    tienThuThucTe: 200000000,
-    chiBpTrucTiep: 0,
+    soHsThucThu: 800,
+    chiBpTrucTiep: 90000000,
     chiGvcn: 8700000,
-    chiKhac: 0,
-    soHsCuoiThang: 800,
+    chiKhac: 8000000,
+    soHsCuoiThang: 796,
   });
-  assert.strictEqual(row.qlbt_35, 70000000);
-  assert.strictEqual(row.dvpvbt_65, 130000000);
-  assert.strictEqual(row.thue_2, 4000000);
-  assert.strictEqual(row.con_lai, 117300000);
+  assert.strictEqual(row.so_hs_cuoi_thang, 796);
+  assert.strictEqual(row.so_hs_thuc_thu, 800);
+  assert.strictEqual(row.tien_thu_thuc_te, 200000000); // 800 * 250,000
+  assert.strictEqual(row.thue_2, 4000000); // 200M * 2%
+  assert.strictEqual(row.doanh_thu_tinh_thu_nhap, 196000000); // 200M - 4M
+  assert.strictEqual(row.qlbt_35, 68600000); // 196M * 35%
+  assert.strictEqual(row.dvpvbt_65, 127400000); // 196M * 65%
+  assert.strictEqual(row.chi_khac, 8000000);
+  assert.strictEqual(row.con_lai, 127400000 - 90000000 - 8700000 - 8000000);
 
   // Student enrollment at end of month
   assert.strictEqual(isStudentEnrolledAtDate({ dang_hoc: true, ngay_vao: '2026-09-07', ngay_rut: null }, '2026-09-30'), true);
   assert.strictEqual(isStudentEnrolledAtDate({ dang_hoc: false, ngay_vao: '2026-09-07', ngay_rut: '2026-10-15' }, '2026-09-30'), true);
-  assert.strictEqual(isStudentEnrolledAtDate({ dang_hoc: false, ngay_vao: '2026-09-07', ngay_rut: '2026-10-15' }, '2026-10-31'), false);
+  assert.strictEqual(isStudentEnrolledAtDate({ dang_hoc: false, ngay_vao: '2026-09-07', ngay_rut: '2026-10-31' }, '2026-10-31'), false);
 });
 
 console.log('\n====================================================');

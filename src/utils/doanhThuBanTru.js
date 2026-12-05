@@ -124,10 +124,18 @@ function isStudentEnrolledAtDate(hs, targetYMD) {
  * Tính phân bổ 35% doanh thu cho Ban Quản lý theo hệ số,
  * tự động cân bằng phần lẻ làm tròn (1-3đ) vào dòng đầu tiên để tổng bằng đúng quỹ 35%.
  */
-function calculateBqlPayouts(doanhThuThang, tyLeQlbt = DEFAULT_TY_LE_QLBT, members = []) {
+function calculateBqlPayouts(
+    doanhThuThang,
+    tyLeQlbt = DEFAULT_TY_LE_QLBT,
+    members = [],
+    tyLeThue = DEFAULT_TY_LE_THUE
+) {
     const doanhThu = Math.max(0, Math.round(parseFloat(doanhThuThang) || 0));
+    const taxRate = tyLeThue !== undefined && tyLeThue !== null ? parseFloat(tyLeThue) : DEFAULT_TY_LE_THUE;
+    const thue2 = Math.round((doanhThu * taxRate) / 100);
+    const tienSauThue = Math.max(0, doanhThu - thue2);
     const tyLe = parseFloat(tyLeQlbt) || DEFAULT_TY_LE_QLBT;
-    const quyQlbt = Math.round((doanhThu * tyLe) / 100);
+    const quyQlbt = Math.round((tienSauThue * tyLe) / 100);
 
     const activeIndices = [];
     let tongHeSo = 0;
@@ -180,6 +188,9 @@ function calculateBqlPayouts(doanhThuThang, tyLeQlbt = DEFAULT_TY_LE_QLBT, membe
 
     return {
         doanh_thu: doanhThu,
+        ty_le_thue: taxRate,
+        thue_2: thue2,
+        tien_sau_thue: tienSauThue,
         ty_le_qlbt: tyLe,
         quy_qlbt: quyQlbt,
         tong_he_so: tongHeSo,
@@ -260,6 +271,7 @@ function calculateGvcnPayouts(rows = [], classCountsMap = {}, config = {}) {
  * Tính 1 dòng tháng trong Bảng 1 (Doanh thu & Cân đối bán trú)
  */
 function calculateDoanhThuMonthRow({
+    soHsThucThu = 0,
     tienThuThucTe = 0,
     chiBpTrucTiep = 0,
     chiGvcn = 0,
@@ -269,28 +281,43 @@ function calculateDoanhThuMonthRow({
     tyLeQlbt = DEFAULT_TY_LE_QLBT,
     tyLeThue = DEFAULT_TY_LE_THUE,
 }) {
-    const doanhThu = Math.max(0, Math.round(parseFloat(tienThuThucTe) || 0));
+    const hsThucThu = Math.max(0, Math.round(parseInt(soHsThucThu, 10) || 0));
     const donGia = Math.max(1, Math.round(parseFloat(donGiaBanTru) || DEFAULT_DON_GIA_BAN_TRU));
-    const qlbt35 = Math.round((doanhThu * (parseFloat(tyLeQlbt) || DEFAULT_TY_LE_QLBT)) / 100);
-    const dvpvbt65 = doanhThu - qlbt35;
-    const thue2 = Math.round((doanhThu * (parseFloat(tyLeThue) || DEFAULT_TY_LE_THUE)) / 100);
+    // Cột 3: Số tiền thực thu = Cột 2 (SL HS thực thu) × 250.000 (fallback sang tienThuThucTe nếu dữ liệu cũ chưa có soHsThucThu)
+    const doanhThu =
+        hsThucThu > 0 ? hsThucThu * donGia : Math.max(0, Math.round(parseFloat(tienThuThucTe) || 0));
+    const taxRate = tyLeThue !== undefined && tyLeThue !== null ? parseFloat(tyLeThue) : DEFAULT_TY_LE_THUE;
+    const qlRate = tyLeQlbt !== undefined && tyLeQlbt !== null ? parseFloat(tyLeQlbt) : DEFAULT_TY_LE_QLBT;
+
+    // Cột 4: Thuế (2%) = Cột 3 × 2%
+    const thue2 = Math.round((doanhThu * taxRate) / 100);
+    // Cột 5: Doanh thu tính thu nhập = Cột 3 - Cột 4
+    const doanhThuTinhThuNhap = Math.max(0, doanhThu - thue2);
+    // Cột 6: QLBT (35%) = Cột 5 × 35%
+    const qlbt35 = Math.round((doanhThuTinhThuNhap * qlRate) / 100);
+    // Cột 7: DVPVBT (65%) = Cột 5 - Cột 6 (= Cột 5 × 65%)
+    const dvpvbt65 = doanhThuTinhThuNhap - qlbt35;
+
+    // 3 khoản chi trong DVPVBT: Chi BP trực tiếp, Chi trả GVCN, Chi khác
     const bpTrucTiep = Math.max(0, Math.round(parseFloat(chiBpTrucTiep) || 0));
     const gvcn = Math.max(0, Math.round(parseFloat(chiGvcn) || 0));
     const khac = Math.max(0, Math.round(parseFloat(chiKhac) || 0));
 
-    // Chỉ phát sinh chênh lệch Còn lại khi tháng đó đã có phát sinh thu hoặc chi
-    const hasActivity = doanhThu > 0 || bpTrucTiep > 0 || gvcn > 0 || khac > 0;
-    const conLai = hasActivity ? dvpvbt65 - bpTrucTiep - thue2 - gvcn - khac : 0;
+    const hasActivity = hsThucThu > 0 || doanhThu > 0 || bpTrucTiep > 0 || gvcn > 0 || khac > 0;
+    const conLai = hasActivity ? dvpvbt65 - bpTrucTiep - gvcn - khac : 0;
 
     return {
         so_hs_cuoi_thang: Number(soHsCuoiThang || 0),
+        so_hs_thuc_thu: hsThucThu,
         so_hs_quy_doi: doanhThu > 0 ? Math.round((doanhThu / donGia) * 100) / 100 : 0,
         doanh_thu_du_kien_theo_hs: Number(soHsCuoiThang || 0) * donGia,
         tien_thu_thuc_te: doanhThu,
+        thue_2: thue2,
+        tien_sau_thue: doanhThuTinhThuNhap,
+        doanh_thu_tinh_thu_nhap: doanhThuTinhThuNhap,
         qlbt_35: qlbt35,
         dvpvbt_65: dvpvbt65,
         chi_bp_truc_tiep: bpTrucTiep,
-        thue_2: thue2,
         chi_gvcn: gvcn,
         chi_khac: khac,
         con_lai: conLai,
