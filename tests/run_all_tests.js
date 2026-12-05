@@ -3,6 +3,9 @@
  * Covers: QR parsing/matching, Token security/revocation, Duty clusters/permissions, CSV import validation
  */
 require('dotenv').config();
+if (!process.env.DATABASE_URL) {
+  process.env.DATABASE_URL = 'postgres://localhost:5432/bantru_test';
+}
 const assert = require('assert');
 const crypto = require('crypto');
 const { generateToken, verifyToken } = require('../src/utils/token');

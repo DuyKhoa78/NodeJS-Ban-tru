@@ -1,6 +1,6 @@
 const { Sequelize } = require('sequelize');
 
-const databaseUrl = process.env.DATABASE_URL;
+const databaseUrl = process.env.DATABASE_URL || 'postgres://localhost:5432/bantru_placeholder';
 
 const sequelize = new Sequelize(databaseUrl, {
   dialect: 'postgres',
