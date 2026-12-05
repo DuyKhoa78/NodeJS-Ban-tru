@@ -1416,7 +1416,8 @@ async function ensureKyDataFromDb(ky) {
             const tienNhap = directRes.tienNhap;
             const tanSuat = directRes.tanSuat;
             const inheritedGhiChu = directRes.ghiChu;
-            const targetNguonCapNhat = directRes.inherited ? 'ke_thua_dinh_ky' : 'csdl_tu_dong';
+            const targetDuocChon = directRes.duocChon !== false;
+            const targetNguonCapNhat = directRes.nguonCapNhat;
 
             // Nếu ô đã được sửa thủ công trong kỳ này: vẫn giữ nguyên giá trị sửa tay, chỉ cập nhật tiền nguồn CSDL để đối chiếu
             if (ct && (ct.nguon_cap_nhat === 'manual' || parseFloat(ct.tien_dieu_chinh) !== 0)) {
@@ -1426,10 +1427,13 @@ async function ensureKyDataFromDb(ky) {
                 continue;
             }
 
-            const thanhTien = tienNhap > 0 ? tienNhap : tienNguon;
+            const thanhTien = directRes.inherited
+                ? directRes.thanhTien
+                : (tienNhap > 0 ? tienNhap : tienNguon);
 
             if (ct) {
                 const needGhiChuSync = Boolean(inheritedGhiChu && !ct.ghi_chu);
+                const curDuocChon = ct.duoc_chon !== false;
                 if (
                     Math.round(parseFloat(ct.so_ngay) || 0) !== soNgay ||
                     parseFloat(ct.don_gia) !== donGia ||
@@ -1437,6 +1441,7 @@ async function ensureKyDataFromDb(ky) {
                     parseFloat(ct.tien_nhap) !== tienNhap ||
                     parseFloat(ct.thanh_tien) !== thanhTien ||
                     ct.tan_suat !== tanSuat ||
+                    curDuocChon !== targetDuocChon ||
                     needGhiChuSync
                 ) {
                     const updateData = {
@@ -1446,6 +1451,7 @@ async function ensureKyDataFromDb(ky) {
                         tien_nhap: tienNhap,
                         thanh_tien: thanhTien,
                         tan_suat: tanSuat,
+                        duoc_chon: targetDuocChon,
                         nguon_cap_nhat: targetNguonCapNhat,
                     };
                     if (needGhiChuSync) {
@@ -1468,6 +1474,7 @@ async function ensureKyDataFromDb(ky) {
                     tien_dieu_chinh: 0,
                     thanh_tien: thanhTien,
                     tan_suat: tanSuat,
+                    duoc_chon: targetDuocChon,
                     nguon_cap_nhat: targetNguonCapNhat,
                     ghi_chu: inheritedGhiChu,
                 });
@@ -1638,11 +1645,11 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
                     const newTienNguon = person.amounts[maKhoanChi] || 0;
                     let ct = ctMapByNnAndCol.get(`${nn.id}_${maKhoanChi}`);
 
-                    // Không ghi đè các khoản phụ cấp nhập trực tiếp đã chỉnh tay hoặc kế thừa định kỳ từ kỳ trước
+                    // Không ghi đè các khoản phụ cấp nhập trực tiếp đã chỉnh tay hoặc kế thừa từ kỳ trước
                     if (
                         (cat.loai_tinh === 'truc_tiep' || cat.loai_tinh === 'nhap_truc_tiep') &&
                         ct &&
-                        (ct.nguon_cap_nhat === 'manual' || ct.nguon_cap_nhat === 'ke_thua_dinh_ky')
+                        (ct.nguon_cap_nhat === 'manual' || ct.nguon_cap_nhat === 'ke_thua_dinh_ky' || ct.nguon_cap_nhat === 'ke_thua_mot_lan')
                     ) {
                         continue;
                     }
@@ -2127,7 +2134,7 @@ const handleToggleChiTietChon = async (req, res) => {
         }
 
         const nextChon = duoc_chon !== undefined ? Boolean(duoc_chon) : ct.duoc_chon === false;
-        await ct.update({ duoc_chon: nextChon }, { transaction: t });
+        await ct.update({ duoc_chon: nextChon, nguon_cap_nhat: 'manual' }, { transaction: t });
         await recalculateKyTotals(ky.id, t, nguoi_nhan_id);
         await t.commit();
 
@@ -2229,8 +2236,10 @@ router.post('/ky-tong-hop/:id/sao-chep', ketoanOrAdmin, async (req, res) => {
 
                 const dm = dmMap[srcCt.ma_khoan_chi];
                 const effectiveSrcTanSuat = srcCt.tan_suat || dm?.tan_suat || 'dinh_ky';
-                // Bỏ qua khoản chi 1 lần / phát sinh đã chi trong kỳ trước
+                // Khoản chi 1 lần / phát sinh đã chi trong kỳ trước: vẫn sao chép để hiển thị đối chiếu nhưng đặt duoc_chon = false (không tính tiền)
                 if (effectiveSrcTanSuat === 'mot_lan' || effectiveSrcTanSuat === '1_lan' || effectiveSrcTanSuat === 'phat_sinh') {
+                    const prevOneTimeAmt = parseFloat(srcCt.tien_nhap) || parseFloat(srcCt.thanh_tien) || 0;
+                    const normTanSuat = effectiveSrcTanSuat === '1_lan' ? 'mot_lan' : effectiveSrcTanSuat;
                     let destCt = await KeToanChiTietKhoanChi.findOne({
                         where: { nguoi_nhan_id: destNn.id, ma_khoan_chi: srcCt.ma_khoan_chi },
                         transaction: t,
@@ -2238,10 +2247,34 @@ router.post('/ky-tong-hop/:id/sao-chep', ketoanOrAdmin, async (req, res) => {
                     if (destCt) {
                         await destCt.update(
                             {
-                                tien_nhap: 0,
+                                tien_nhap: prevOneTimeAmt,
                                 tien_dieu_chinh: 0,
-                                thanh_tien: 0,
-                                tan_suat: 'mot_lan',
+                                thanh_tien: prevOneTimeAmt,
+                                duoc_chon: false,
+                                tan_suat: normTanSuat,
+                                nguon_cap_nhat: 'ke_thua_mot_lan',
+                                ghi_chu: srcCt.ghi_chu || destCt.ghi_chu || '',
+                            },
+                            { transaction: t }
+                        );
+                    } else if (prevOneTimeAmt > 0) {
+                        await KeToanChiTietKhoanChi.create(
+                            {
+                                nguoi_nhan_id: destNn.id,
+                                ky_id: ky.id,
+                                khoan_chi_id: dm?.id || null,
+                                ma_khoan_chi: srcCt.ma_khoan_chi,
+                                loai_tinh: dm?.loai_tinh || 'truc_tiep',
+                                tan_suat: normTanSuat,
+                                so_ngay: 0,
+                                don_gia: parseFloat(srcCt.don_gia) || parseFloat(dm?.don_gia_mac_dinh) || 0,
+                                tien_nguon: 0,
+                                tien_nhap: prevOneTimeAmt,
+                                tien_dieu_chinh: 0,
+                                thanh_tien: prevOneTimeAmt,
+                                duoc_chon: false,
+                                nguon_cap_nhat: 'ke_thua_mot_lan',
+                                ghi_chu: srcCt.ghi_chu || '',
                             },
                             { transaction: t }
                         );

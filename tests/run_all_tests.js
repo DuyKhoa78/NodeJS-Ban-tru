@@ -490,13 +490,18 @@ it('resolveDirectInheritance carries forward dinh_ky allowances for both built-i
   );
   assert.strictEqual(lamZero.tienNhap, 0);
 
-  // One-time mot_lan = 300k in prior month -> resets to 0 next month
+  // One-time mot_lan = 300k in prior month -> still carries 300k & note for display, but duocChon = false (not counted!)
   const haOneTime = resolveDirectInheritance(
     capNhatCat,
-    { tien_nhap: 300000, thanh_tien: 300000, tan_suat: 'mot_lan', duoc_chon: true },
+    { tien_nhap: 300000, thanh_tien: 300000, tan_suat: 'mot_lan', duoc_chon: true, ghi_chu: 'Tổng hợp DSHS bán trú' },
     { tienNguon: 0, tienNhap: 0, tanSuat: 'dinh_ky' }
   );
-  assert.strictEqual(haOneTime.tienNhap, 0);
+  assert.strictEqual(haOneTime.tienNhap, 300000);
+  assert.strictEqual(haOneTime.thanhTien, 300000);
+  assert.strictEqual(haOneTime.duocChon, false);
+  assert.strictEqual(haOneTime.tanSuat, 'mot_lan');
+  assert.strictEqual(haOneTime.nguonCapNhat, 'ke_thua_mot_lan');
+  assert.strictEqual(haOneTime.ghiChu, 'Tổng hợp DSHS bán trú');
 });
 
 console.log('\n====================================================');
