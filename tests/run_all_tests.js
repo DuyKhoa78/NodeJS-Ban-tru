@@ -701,6 +701,63 @@ it('evaluateReportDateWindow caps at yesterday unless today has no boarding OR a
   assert.strictEqual(afterEndFinalized.reason, 'today_finalized_after_end');
 });
 
+console.log('\n📌 8. Testing Doanh Thu Ban Tru, BQL 35% & GVCN Calculations');
+const {
+  DEFAULT_BQL_MEMBERS,
+  DEFAULT_GVCN_2026_2027,
+  calculateBqlPayouts,
+  calculateGvcnPayouts,
+  calculateDoanhThuMonthRow,
+  isStudentEnrolledAtDate,
+} = require('../src/utils/doanhThuBanTru');
+
+it('calculateBqlPayouts splits 35% of 200M (=70M) across 16.5 coefficients with exact zero-remainder balancing', () => {
+  const res = calculateBqlPayouts(200000000, 35, DEFAULT_BQL_MEMBERS);
+  assert.strictEqual(res.quy_qlbt, 70000000);
+  assert.strictEqual(res.tong_he_so, 16.5);
+  assert.strictEqual(res.tong_tien_chi, 70000000);
+  assert.strictEqual(res.chenh_lech, 0);
+  // Matches exact Excel figures: Vu Quoc Phong (5.0 -> 21,212,122), Huynh Duc Vinh (4.0 -> 16,969,697), Tran Thi Hong Cam (3.0 -> 12,727,273)
+  assert.strictEqual(res.members[0].so_tien, 21212122);
+  assert.strictEqual(res.members[1].so_tien, 16969697);
+  assert.strictEqual(res.members[2].so_tien, 12727273);
+  assert.strictEqual(res.members[3].so_tien, 4242424);
+  assert.strictEqual(res.members[4].so_tien, 2121212);
+});
+
+it('calculateGvcnPayouts computes 300k fixed + 10k per end-of-month student across 29 classes', () => {
+  assert.strictEqual(DEFAULT_GVCN_2026_2027.length, 29);
+  const counts = { '10A1': 28, '10A2': 30 };
+  const res = calculateGvcnPayouts(DEFAULT_GVCN_2026_2027, counts, {
+    phu_cap_gvcn_co_dinh: 300000,
+    phu_cap_gvcn_moi_hs: 10000,
+  });
+  assert.strictEqual(res.tong_so_lop, 29);
+  assert.strictEqual(res.tong_hs, 58);
+  assert.strictEqual(res.tong_phu_cap_gvcn, 29 * 300000); // 8,700,000
+  assert.strictEqual(res.tong_chi_theo_hs, 580000);
+  assert.strictEqual(res.tong_tien_lanh, 8700000 + 580000);
+});
+
+it('calculateDoanhThuMonthRow matches Excel Sheet 1 balance formula and isStudentEnrolledAtDate checks end-of-month', () => {
+  const row = calculateDoanhThuMonthRow({
+    tienThuThucTe: 200000000,
+    chiBpTrucTiep: 0,
+    chiGvcn: 8700000,
+    chiKhac: 0,
+    soHsCuoiThang: 800,
+  });
+  assert.strictEqual(row.qlbt_35, 70000000);
+  assert.strictEqual(row.dvpvbt_65, 130000000);
+  assert.strictEqual(row.thue_2, 4000000);
+  assert.strictEqual(row.con_lai, 117300000);
+
+  // Student enrollment at end of month
+  assert.strictEqual(isStudentEnrolledAtDate({ dang_hoc: true, ngay_vao: '2026-09-07', ngay_rut: null }, '2026-09-30'), true);
+  assert.strictEqual(isStudentEnrolledAtDate({ dang_hoc: false, ngay_vao: '2026-09-07', ngay_rut: '2026-10-15' }, '2026-09-30'), true);
+  assert.strictEqual(isStudentEnrolledAtDate({ dang_hoc: false, ngay_vao: '2026-09-07', ngay_rut: '2026-10-15' }, '2026-10-31'), false);
+});
+
 console.log('\n====================================================');
 console.log(`🏁 TEST RESULTS: ${passedTests}/${totalTests} TESTS PASSED (${Math.round((passedTests / totalTests) * 100)}%)`);
 console.log('====================================================');

@@ -582,6 +582,81 @@ const migrations = [
         console.warn('Migration 20261205_drop_thutien_bantru_and_khoa_ky warning:', err.message);
       });
     }
+  },
+  {
+    id: '20261205_create_ke_toan_doanh_thu_bql_gvcn',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_doanh_thu_nam_hoc" (
+          "id" SERIAL PRIMARY KEY,
+          "nam_hoc" VARCHAR(20) UNIQUE NOT NULL,
+          "don_gia_ban_tru" NUMERIC(15, 2) NOT NULL DEFAULT 250000,
+          "ty_le_qlbt" NUMERIC(5, 2) NOT NULL DEFAULT 35,
+          "ty_le_thue" NUMERIC(5, 2) NOT NULL DEFAULT 2,
+          "phu_cap_gvcn_co_dinh" NUMERIC(15, 2) NOT NULL DEFAULT 300000,
+          "phu_cap_gvcn_moi_hs" NUMERIC(15, 2) NOT NULL DEFAULT 10000,
+          "ton_dau" NUMERIC(15, 2) NOT NULL DEFAULT 0,
+          "ghi_chu" TEXT,
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_doanh_thu_thang" (
+          "id" SERIAL PRIMARY KEY,
+          "nam_hoc" VARCHAR(20) NOT NULL,
+          "thang" INTEGER NOT NULL,
+          "nam" INTEGER NOT NULL,
+          "tien_thu_thuc_te" NUMERIC(15, 2) NOT NULL DEFAULT 0,
+          "chi_khac" NUMERIC(15, 2) NOT NULL DEFAULT 0,
+          "ghi_chu" TEXT DEFAULT '',
+          "nguoi_cap_nhat_id" INTEGER,
+          "nguoi_cap_nhat_ten" VARCHAR(255),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE ("nam_hoc", "nam", "thang")
+        );
+
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_bql_thanh_vien" (
+          "id" SERIAL PRIMARY KEY,
+          "nam_hoc" VARCHAR(20) NOT NULL,
+          "thang" INTEGER NOT NULL,
+          "nam" INTEGER NOT NULL,
+          "stt" INTEGER NOT NULL DEFAULT 1,
+          "nhan_su_id" INTEGER,
+          "ho_ten" VARCHAR(150) NOT NULL,
+          "nhiem_vu" VARCHAR(100) NOT NULL DEFAULT '',
+          "he_so" NUMERIC(8, 2) NOT NULL DEFAULT 0.5,
+          "dieu_chinh_lam_tron" NUMERIC(10, 2) NOT NULL DEFAULT 0,
+          "so_tai_khoan" VARCHAR(50) DEFAULT '',
+          "ghi_chu" TEXT DEFAULT '',
+          "kich_hoat" BOOLEAN NOT NULL DEFAULT true,
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS "idx_kt_bql_ym" ON "core_ke_toan_bql_thanh_vien" ("nam_hoc", "nam", "thang");
+
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_gvcn_lop" (
+          "id" SERIAL PRIMARY KEY,
+          "nam_hoc" VARCHAR(20) NOT NULL,
+          "thang" INTEGER NOT NULL,
+          "nam" INTEGER NOT NULL,
+          "stt" INTEGER NOT NULL DEFAULT 1,
+          "lop" VARCHAR(20) NOT NULL,
+          "nhan_su_id" INTEGER,
+          "ho_ten" VARCHAR(150) NOT NULL DEFAULT '',
+          "phu_cap_co_dinh" NUMERIC(15, 2),
+          "so_hs_override" INTEGER,
+          "so_tai_khoan" VARCHAR(50) DEFAULT '',
+          "ghi_chu" TEXT DEFAULT '',
+          "kich_hoat" BOOLEAN NOT NULL DEFAULT true,
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE ("nam_hoc", "nam", "thang", "lop")
+        );
+      `).catch(err => {
+        console.warn('Migration 20261205_create_ke_toan_doanh_thu_bql_gvcn warning:', err.message);
+      });
+    }
   }
 ];
 

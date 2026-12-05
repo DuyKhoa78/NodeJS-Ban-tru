@@ -19,6 +19,7 @@ const accountsRoutes = require('./src/routes/accounts');
 const quanliRoutes = require('./src/routes/quanli');
 const nghiepvuRoutes = require('./src/routes/nghiepvu');
 const ketoanRoutes = require('./src/routes/ketoan');
+const ketoanDoanhThuRoutes = require('./src/routes/ketoanDoanhThu');
 const thucdonRoutes = require('./src/routes/thucdon');
 
 const app = express();
@@ -130,6 +131,7 @@ app.use('/', quanliRoutes);
 app.use('/', nghiepvuRoutes);
 app.use('/', thucdonRoutes);
 app.use('/api/ketoan', ketoanRoutes);
+app.use('/api/ketoan', ketoanDoanhThuRoutes);
 
 // ─── Health check / Root ──────────────────────────────────────────────────────
 app.get('/', (req, res) => {

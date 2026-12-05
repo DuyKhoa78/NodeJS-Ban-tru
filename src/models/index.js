@@ -104,6 +104,10 @@ const KeToanNguoiNhan = require('./KeToanNguoiNhan');
 const KeToanChiTietKhoanChi = require('./KeToanChiTietKhoanChi');
 const KeToanThanhToanChiTiet = require('./KeToanThanhToanChiTiet');
 const KeToanLichSuThietLap = require('./KeToanLichSuThietLap');
+const KeToanDoanhThuNamHoc = require('./KeToanDoanhThuNamHoc');
+const KeToanDoanhThuThang = require('./KeToanDoanhThuThang');
+const KeToanBqlThanhVien = require('./KeToanBqlThanhVien');
+const KeToanGvcnLop = require('./KeToanGvcnLop');
 
 KeToanKyTongHop.hasMany(KeToanNguoiNhan, { foreignKey: 'ky_id', as: 'danh_sach_nguoi_nhan' });
 KeToanNguoiNhan.belongsTo(KeToanKyTongHop, { foreignKey: 'ky_id', as: 'ky_tong_hop' });
@@ -155,4 +159,8 @@ module.exports = {
   KeToanChiTietKhoanChi,
   KeToanThanhToanChiTiet,
   KeToanLichSuThietLap,
+  KeToanDoanhThuNamHoc,
+  KeToanDoanhThuThang,
+  KeToanBqlThanhVien,
+  KeToanGvcnLop,
 };
