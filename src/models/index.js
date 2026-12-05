@@ -11,6 +11,7 @@ const CauHinhGia = require('./CauHinhGia');
 const CauHinhHeThong = require('./CauHinhHeThong');
 const DiemDanhHS = require('./DiemDanhHS');
 const DiemDanhPhong = require('./DiemDanhPhong');
+const DiemDanhYTe = require('./DiemDanhYTe');
 const PhanCongTrucGV = require('./PhanCongTrucGV');
 const LichTrucCoDinh = require('./LichTrucCoDinh');
 const CauHinhTuan = require('./CauHinhTuan');
@@ -20,7 +21,6 @@ const BaoCaoTruc = require('./BaoCaoTruc');
 const DiemDanhDraft = require('./DiemDanhDraft');
 const LichSuPhanPhong = require('./LichSuPhanPhong');
 const CauHinhDotThanhToan = require('./CauHinhDotThanhToan');
-const ThuTienBanTru = require('./ThuTienBanTru');
 const KyTrucGV = require('./KyTrucGV');
 const ThanhToanLuongGV = require('./ThanhToanLuongGV');
 const ThucDon = require('./ThucDon');
@@ -73,6 +73,10 @@ StaffUser.hasMany(DiemDanhPhong, { foreignKey: 'ma_gv_chot_id', as: 'phong_da_ch
 DiemDanhDraft.belongsTo(Phong, { foreignKey: 'ma_phong_id', as: 'phong' });
 Phong.hasMany(DiemDanhDraft, { foreignKey: 'ma_phong_id', as: 'draft_diem_danh' });
 
+// DiemDanhYTe ↔ GiaoVien, StaffUser
+DiemDanhYTe.belongsTo(GiaoVien, { foreignKey: 'ma_gv_id', as: 'giao_vien' });
+DiemDanhYTe.belongsTo(StaffUser, { foreignKey: 'nguoi_cap_nhat_id', as: 'nguoi_cap_nhat' });
+
 // PhanCongTrucGV ↔ GiaoVien, Phong
 PhanCongTrucGV.belongsTo(GiaoVien, { foreignKey: 'ma_gv_id', as: 'giao_vien' });
 PhanCongTrucGV.belongsTo(GiaoVien, { foreignKey: 'ma_gv_truc_thay_id', as: 'giao_vien_truc_thay' });
@@ -85,11 +89,6 @@ LichTrucCoDinh.belongsTo(GiaoVien, { foreignKey: 'ma_gv_id', as: 'giao_vien' });
 LichTrucCoDinh.belongsTo(Phong, { foreignKey: 'ma_phong_id', as: 'phong' });
 GiaoVien.hasMany(LichTrucCoDinh, { foreignKey: 'ma_gv_id', as: 'lich_truc_co_dinh' });
 Phong.hasMany(LichTrucCoDinh, { foreignKey: 'ma_phong_id', as: 'lich_truc_co_dinh' });
-
-// ThuTienBanTru ↔ HocSinh, StaffUser
-ThuTienBanTru.belongsTo(HocSinh, { foreignKey: 'ma_hs_id', as: 'hoc_sinh' });
-HocSinh.hasMany(ThuTienBanTru, { foreignKey: 'ma_hs_id', as: 'phieu_thu' });
-ThuTienBanTru.belongsTo(StaffUser, { foreignKey: 'nguoi_thu_id', as: 'nguoi_thu' });
 
 // KyTrucGV ↔ ThanhToanLuongGV
 KyTrucGV.hasMany(ThanhToanLuongGV, { foreignKey: 'ky_truc_id', as: 'danh_sach_thanh_toan' });
@@ -136,6 +135,7 @@ module.exports = {
   CauHinhHeThong,
   DiemDanhHS,
   DiemDanhPhong,
+  DiemDanhYTe,
   DiemDanhDraft,
   PhanCongTrucGV,
   LichTrucCoDinh,
@@ -145,7 +145,6 @@ module.exports = {
   BaoCaoTruc,
   LichSuPhanPhong,
   CauHinhDotThanhToan,
-  ThuTienBanTru,
   KyTrucGV,
   ThanhToanLuongGV,
   ThucDon,

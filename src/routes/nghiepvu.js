@@ -6,9 +6,16 @@ const NodeCache = require('node-cache');
 const {
     HocSinh, GiaoVien, Phong, DiemDanhHS, DiemDanhPhong, DiemDanhDraft,
     PhanCongTrucGV, LichTrucCoDinh, CauHinhGia, CauHinhHeThong, StaffUser, sequelize, CauHinhTuan, CauHinhNgay,
-    BaoCaoTruc, LichSuPhanPhong, CauHinhDotThanhToan, ThuTienBanTru, KyTrucGV, ThanhToanLuongGV, LichSuThaoTac,
-    KeToanKyTongHop, ThucDon, ThucDonTuan
+    BaoCaoTruc, LichSuPhanPhong, KyTrucGV, ThanhToanLuongGV, LichSuThaoTac,
+    KeToanKyTongHop, KeToanDanhMucKhoanChi, ThucDon, ThucDonTuan, DiemDanhYTe
 } = require('../models');
+const {
+    computeYTeStats,
+    buildYTeReportPayload,
+    isMaiQuynhChauName,
+    isTranNhatTanName,
+} = require('../utils/yTeAttendance');
+const { syncKyTrucFromKeToan } = require('../utils/kySync');
 const {
     checkTeacherDutyForWeek,
     getMondayOfWeekStr,
@@ -26,7 +33,7 @@ router.use(attachUser);
 
 // ── In-memory cache ──────────────────────────────────────────────────
 const { appCache, invalidateStaticCaches } = require('../utils/appCache');
-const { checkAttendanceFinalizedForRange } = require('../utils/attendanceCheck');
+const { checkAttendanceFinalizedForRange, getReportMaxAllowedDate } = require('../utils/attendanceCheck');
 
 // ── helpers ──────────────────────────────────────────────────────────
 function getMondayOfWeek(dateStr) {
@@ -1084,21 +1091,6 @@ router.post('/api/diemdanh/save/', loginRequired, roleRequired('admin', 'hoc_vu'
             });
         }
 
-        // Kiểm tra xem ngày điểm danh có thuộc đợt thanh toán đã bị khóa sổ không
-        const dotKhoa = await CauHinhDotThanhToan.findOne({
-            where: {
-                is_khoa: true,
-                tu_ngay: { [Op.lte]: reqNgay },
-                den_ngay: { [Op.gte]: reqNgay }
-            }
-        });
-        if (dotKhoa) {
-            return res.status(403).json({
-                ok: false,
-                error: `Đợt thanh toán "${dotKhoa.label}" đã bị khóa sổ kế toán. Không thể cập nhật điểm danh cho ngày ${reqNgay}.`
-            });
-        }
-
         // Kiểm tra quyền và khung giờ điểm danh:
         // Admin/Superuser có thể điểm danh bất kỳ lúc nào.
         const isSpecialAdmin = Boolean(req.user?.is_admin || req.user?.is_superuser);
@@ -2048,21 +2040,6 @@ router.post('/api/diemdanh/chot-phong/', loginRequired, roleRequired('admin', 'h
         const { ngay, loai_truc, ma_phong_id, danh_sach_hs, ghi_chu } = req.body;
         if (!ngay || loai_truc === undefined || !ma_phong_id) {
             return res.status(400).json({ ok: false, error: 'Thiếu dữ liệu yêu cầu' });
-        }
-
-        // Kiểm tra xem ngày chốt có thuộc đợt thanh toán đã bị khóa sổ kế toán không
-        const dotKhoa = await CauHinhDotThanhToan.findOne({
-            where: {
-                is_khoa: true,
-                tu_ngay: { [Op.lte]: ngay },
-                den_ngay: { [Op.gte]: ngay }
-            }
-        });
-        if (dotKhoa) {
-            return res.status(403).json({
-                ok: false,
-                error: `Đợt thanh toán "${dotKhoa.label}" đã bị khóa sổ kế toán. Không thể chốt hoặc sửa đổi điểm danh cho ngày ${ngay}.`
-            });
         }
 
         const loaiTrucNum = Number(loai_truc);
@@ -3085,20 +3062,154 @@ router.post('/admin/lichtruc/:pk/xoa/', loginRequired, roleRequired('admin', 'qu
 router.get('/api/lichtruc/day/', loginRequired, roleRequired('admin', 'quan_ly'), async (req, res) => {
     try {
         const ngay = req.query.ngay || new Date().toISOString().split('T')[0];
-        const records = await PhanCongTrucGV.findAll({
-            where: { ngay },
-            include: [
-                { association: 'giao_vien', attributes: ['id', 'ho_ten', 'gioi_tinh', 'nhiem_vu'] },
-                { association: 'giao_vien_truc_thay', attributes: ['id', 'ho_ten', 'gioi_tinh', 'nhiem_vu'] },
-                { association: 'phong', attributes: ['ma_phong', 'loai_phong', 'gioi_tinh', 'sl_diem_danh', 'sl_ho_tro'] },
-            ],
-            order: [
-                ['loai_truc', 'ASC'],
-                ['ma_phong_id', 'ASC'],
-                ['nhiem_vu', 'ASC']
-            ],
+        const [records, yTeRecords, allTeachers] = await Promise.all([
+            PhanCongTrucGV.findAll({
+                where: { ngay },
+                include: [
+                    { association: 'giao_vien', attributes: ['id', 'ho_ten', 'gioi_tinh', 'nhiem_vu'] },
+                    { association: 'giao_vien_truc_thay', attributes: ['id', 'ho_ten', 'gioi_tinh', 'nhiem_vu'] },
+                    { association: 'phong', attributes: ['ma_phong', 'loai_phong', 'gioi_tinh', 'sl_diem_danh', 'sl_ho_tro'] },
+                ],
+                order: [
+                    ['loai_truc', 'ASC'],
+                    ['ma_phong_id', 'ASC'],
+                    ['nhiem_vu', 'ASC']
+                ],
+            }),
+            DiemDanhYTe.findAll({ where: { ngay }, raw: true }),
+            GiaoVien.findAll({ attributes: ['id', 'ho_ten', 'so_tai_khoan', 'gioi_tinh', 'nhiem_vu'], raw: true }),
+        ]);
+
+        const chauTeacher = allTeachers.find(t => isMaiQuynhChauName(t.ho_ten));
+        const tanTeacher = allTeachers.find(t => isTranNhatTanName(t.ho_ten));
+        const hasBoarding = records.some(r => r.loai_truc === 0);
+
+        const yTeRec = (yTeRecords || []).find(r => (r.loai_cong_tac || 'y_te') === 'y_te') || null;
+        const tbRec = (yTeRecords || []).find(r => r.loai_cong_tac === 'thiet_bi') || null;
+
+        const y_te_attendance = {
+            id: yTeRec?.id || null,
+            ngay,
+            loai_cong_tac: 'y_te',
+            nhiem_vu_label: 'Công tác Y tế',
+            don_gia: 70000,
+            ma_gv_id: yTeRec?.ma_gv_id || chauTeacher?.id || null,
+            ho_ten: yTeRec?.ho_ten || chauTeacher?.ho_ten || 'Mai Quỳnh Châu',
+            has_boarding: hasBoarding,
+            exists_in_db: Boolean(yTeRec),
+            co_mat: yTeRec ? yTeRec.co_mat !== false : hasBoarding,
+            ghi_chu: yTeRec?.ghi_chu || '',
+        };
+
+        const thiet_bi_attendance = {
+            id: tbRec?.id || null,
+            ngay,
+            loai_cong_tac: 'thiet_bi',
+            nhiem_vu_label: 'Công tác thiết bị điện',
+            don_gia: 100000,
+            ma_gv_id: tbRec?.ma_gv_id || tanTeacher?.id || null,
+            ho_ten: tbRec?.ho_ten || tanTeacher?.ho_ten || 'Trần Nhật Tân',
+            has_boarding: hasBoarding,
+            exists_in_db: Boolean(tbRec),
+            co_mat: tbRec ? tbRec.co_mat !== false : hasBoarding,
+            ghi_chu: tbRec?.ghi_chu || '',
+        };
+
+        const special_duty_attendance = [y_te_attendance, thiet_bi_attendance];
+
+        return res.json({ ok: true, records, ngay, y_te_attendance, special_duty_attendance });
+    } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+/** POST /api/lichtruc/y-te/diem-danh/ - Cập nhật điểm danh Y tế (Cô Châu) hoặc Thiết bị điện (Anh Tân) */
+router.post('/api/lichtruc/y-te/diem-danh/', loginRequired, roleRequired('admin', 'quan_ly'), async (req, res) => {
+    try {
+        const { ngay, loai_cong_tac = 'y_te', co_mat = true, ghi_chu = '', clear = false } = req.body || {};
+        if (!ngay) return res.status(400).json({ ok: false, error: 'Thiếu ngày điểm danh' });
+
+        const targetLoai = loai_cong_tac === 'thiet_bi' ? 'thiet_bi' : 'y_te';
+        const isThietBi = targetLoai === 'thiet_bi';
+
+        const vn = getVietnamTime();
+        if (ngay > vn.todayStr) {
+            return res.status(400).json({ ok: false, error: `Không thể điểm danh cho ngày chưa đến (${ngay}).` });
+        }
+
+        const [allTeachers, boardingCount] = await Promise.all([
+            GiaoVien.findAll({ attributes: ['id', 'ho_ten'], raw: true }),
+            PhanCongTrucGV.count({ where: { ngay, loai_truc: 0 } }),
+        ]);
+        const matchedTeacher = allTeachers.find(t =>
+            isThietBi ? isTranNhatTanName(t.ho_ten) : isMaiQuynhChauName(t.ho_ten)
+        );
+        const hoTen = matchedTeacher?.ho_ten || (isThietBi ? 'Trần Nhật Tân' : 'Mai Quỳnh Châu');
+        const maGvId = matchedTeacher?.id || null;
+        const hasBoarding = boardingCount > 0;
+
+        const buildItemPayload = (rec) => ({
+            id: rec?.id || null,
+            ngay,
+            loai_cong_tac: targetLoai,
+            nhiem_vu_label: isThietBi ? 'Công tác thiết bị điện' : 'Công tác Y tế',
+            don_gia: isThietBi ? 100000 : 70000,
+            ma_gv_id: rec?.ma_gv_id || maGvId,
+            ho_ten: rec?.ho_ten || hoTen,
+            has_boarding: hasBoarding,
+            exists_in_db: Boolean(rec),
+            co_mat: rec ? rec.co_mat !== false : hasBoarding,
+            ghi_chu: rec?.ghi_chu || '',
         });
-        return res.json({ ok: true, records, ngay });
+
+        if (clear) {
+            await DiemDanhYTe.destroy({ where: { ngay, loai_cong_tac: targetLoai } });
+            const clearedItem = buildItemPayload(null);
+            return res.json({
+                ok: true,
+                message: `Đã xóa ghi nhận ${isThietBi ? 'Thiết bị điện' : 'Y tế'} thủ công trong ngày`,
+                item: clearedItem,
+                ...(isThietBi ? {} : { y_te_attendance: clearedItem }),
+            });
+        }
+
+        const updaterId = req.user?.id || req.session?.user?.id || null;
+        const now = new Date();
+        const isPresent = co_mat !== false;
+
+        let rec = await DiemDanhYTe.findOne({ where: { ngay, loai_cong_tac: targetLoai } });
+        if (rec) {
+            await rec.update({
+                ma_gv_id: rec.ma_gv_id || maGvId,
+                ho_ten: rec.ho_ten || hoTen,
+                co_mat: isPresent,
+                ghi_chu: ghi_chu !== undefined ? String(ghi_chu || '') : rec.ghi_chu,
+                nguoi_cap_nhat_id: updaterId,
+                ngay_cap_nhat: now,
+            });
+        } else {
+            rec = await DiemDanhYTe.create({
+                ma_gv_id: maGvId,
+                ho_ten: hoTen,
+                loai_cong_tac: targetLoai,
+                ngay,
+                co_mat: isPresent,
+                ghi_chu: String(ghi_chu || ''),
+                nguoi_cap_nhat_id: updaterId,
+                ngay_cap_nhat: now,
+            });
+        }
+
+        const updatedItem = buildItemPayload(rec);
+        const roleLabel = isThietBi ? 'Công tác thiết bị điện' : 'Công tác Y tế';
+        return res.json({
+            ok: true,
+            message: isPresent
+                ? `Đã xác nhận ${hoTen} CÓ MẶT (${roleLabel}) ngày ${ngay}`
+                : `Đã ghi nhận ${hoTen} VẮNG (${roleLabel}) ngày ${ngay}`,
+            item: updatedItem,
+            ...(isThietBi ? {} : { y_te_attendance: updatedItem }),
+        });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
     }
@@ -3177,21 +3288,86 @@ router.post('/api/lichtruc/diem-danh-all/', loginRequired, roleRequired('admin',
             return res.status(400).json({ ok: false, error: `Không thể điểm danh giáo viên trực cho ngày chưa đến (${ngay}).` });
         }
 
+        const updaterId = req.user?.id || req.session?.user?.id || null;
+        const isPresent = xac_nhan_truc !== false;
+
+        const upsertYTeForDay = async () => {
+            const allTeachers = await GiaoVien.findAll({ attributes: ['id', 'ho_ten'], raw: true });
+            const targets = [
+                {
+                    loai_cong_tac: 'y_te',
+                    teacher: allTeachers.find(t => isMaiQuynhChauName(t.ho_ten)),
+                    fallbackName: 'Mai Quỳnh Châu',
+                },
+                {
+                    loai_cong_tac: 'thiet_bi',
+                    teacher: allTeachers.find(t => isTranNhatTanName(t.ho_ten)),
+                    fallbackName: 'Trần Nhật Tân',
+                },
+            ];
+
+            for (const tgt of targets) {
+                const hoTen = tgt.teacher?.ho_ten || tgt.fallbackName;
+                const maGvId = tgt.teacher?.id || null;
+                const existing = await DiemDanhYTe.findOne({ where: { ngay, loai_cong_tac: tgt.loai_cong_tac } });
+                if (existing) {
+                    await existing.update({
+                        ma_gv_id: existing.ma_gv_id || maGvId,
+                        ho_ten: existing.ho_ten || hoTen,
+                        co_mat: isPresent,
+                        nguoi_cap_nhat_id: updaterId,
+                        ngay_cap_nhat: new Date(),
+                    });
+                } else {
+                    await DiemDanhYTe.create({
+                        ma_gv_id: maGvId,
+                        ho_ten: hoTen,
+                        loai_cong_tac: tgt.loai_cong_tac,
+                        ngay,
+                        co_mat: isPresent,
+                        ghi_chu: '',
+                        nguoi_cap_nhat_id: updaterId,
+                        ngay_cap_nhat: new Date(),
+                    });
+                }
+            }
+            return targets.length;
+        };
+
+        if (loai_truc === 'y_te' || loai_truc === 2 || loai_truc === '2') {
+            const updatedCnt = await upsertYTeForDay();
+            return res.json({ ok: true, message: 'Đã cập nhật điểm danh Y tế & Thiết bị điện thành công', count: updatedCnt });
+        }
+
         const where = { ngay };
-        if (loai_truc !== undefined && loai_truc !== null && loai_truc !== '') {
-            where.loai_truc = parseInt(loai_truc);
+        if (loai_truc !== undefined && loai_truc !== null && loai_truc !== '' && loai_truc !== 'all') {
+            where.loai_truc = parseInt(loai_truc, 10);
         }
 
         const [count] = await PhanCongTrucGV.update(
             {
-                xac_nhan_truc: xac_nhan_truc !== false,
+                xac_nhan_truc: isPresent,
                 ngay_cap_nhat: new Date(),
-                nguoi_cap_nhat_id: req.session?.user?.id || null,
+                nguoi_cap_nhat_id: updaterId,
             },
             { where }
         );
 
-        return res.json({ ok: true, message: `Đã cập nhật ${count} ca trực thành công`, count });
+        let yTeUpdated = 0;
+        if (loai_truc === undefined || loai_truc === null || loai_truc === '' || loai_truc === 'all') {
+            const hasBoarding = await PhanCongTrucGV.count({ where: { ngay, loai_truc: 0 } }) > 0;
+            const existingYTe = await DiemDanhYTe.findOne({ where: { ngay } });
+            if (hasBoarding || existingYTe) {
+                await upsertYTeForDay();
+                yTeUpdated = 1;
+            }
+        }
+
+        return res.json({
+            ok: true,
+            message: `Đã cập nhật ${count + yTeUpdated} ca trực thành công`,
+            count: count + yTeUpdated,
+        });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
     }
@@ -3598,6 +3774,47 @@ router.get('/api/lichtruc/audit-log/', loginRequired, roleRequired('admin', 'qua
 // ══════════════════════════════════════════════
 
 /** GET /api/baocao/diemdanh/?loai=&thang=&nam=&lop=&tu_ngay=&den_ngay= */
+router.get('/api/baocao/kiem-tra-xuat/', loginRequired, async (req, res) => {
+    try {
+        const { tu_ngay, den_ngay, loai_truc } = req.query;
+        const parsedLoai = (loai_truc === '0' || loai_truc === '1') ? parseInt(loai_truc, 10) : null;
+        const windowInfo = await getReportMaxAllowedDate({ loaiTruc: parsedLoai });
+
+        if (!tu_ngay && !den_ngay) {
+            return res.json({
+                ok: true,
+                max_allowed_date: windowInfo.maxAllowedDate,
+                today: windowInfo.todayVN,
+                yesterday: windowInfo.yesterdayVN,
+                can_include_today: windowInfo.canIncludeToday,
+                cutoff_time: windowInfo.cutoffTime,
+                reason: windowInfo.reason,
+                reason_label: windowInfo.reasonLabel,
+            });
+        }
+
+        if (!tu_ngay || !den_ngay || tu_ngay > den_ngay) {
+            return res.json({
+                ok: false,
+                error: 'Khoảng ngày báo cáo không hợp lệ (Từ ngày phải nhỏ hơn hoặc bằng Đến ngày).',
+                max_allowed_date: windowInfo.maxAllowedDate,
+                today: windowInfo.todayVN,
+            });
+        }
+
+        const chotCheck = await checkAttendanceFinalizedForRange(tu_ngay, den_ngay, { loaiTruc: parsedLoai });
+        return res.json({
+            ok: chotCheck.ok,
+            error: chotCheck.error_message || null,
+            max_allowed_date: chotCheck.max_allowed_date || windowInfo.maxAllowedDate,
+            today: chotCheck.today || windowInfo.todayVN,
+            unfinalized_summary: chotCheck.summary_by_date || [],
+        });
+    } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
 router.get('/api/baocao/diemdanh/', loginRequired, async (req, res) => {
     try {
         const { loai, thang, nam, lop, tu_ngay, den_ngay } = req.query;
@@ -3838,17 +4055,21 @@ router.get('/api/baocao/hs-vang-ngay/', loginRequired, async (req, res) => {
 /** GET /api/baocao/export-an/?thang=MM&nam=YYYY - Xuất báo cáo điểm danh ăn chính thức theo tháng */
 router.get('/api/baocao/export-an/', loginRequired, async (req, res) => {
     try {
-        const { thang, nam } = req.query;
+        const { thang, nam, tu_ngay, den_ngay } = req.query;
         const year = parseInt(nam) || new Date().getFullYear();
         const month = parseInt(thang) || (new Date().getMonth() + 1);
-        const start = `${year}-${String(month).padStart(2, '0')}-01`;
-        const end = getLastDayYMD(year, month);
+        const start = (tu_ngay && /^\d{4}-\d{2}-\d{2}$/.test(tu_ngay))
+            ? tu_ngay
+            : `${year}-${String(month).padStart(2, '0')}-01`;
+        const end = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
+            ? den_ngay
+            : getLastDayYMD(year, month);
 
-        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được xuất danh sách học sinh
+        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) hoặc vượt quá ngày cho phép thì không được xuất
         const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
             loaiTruc: 0,
             expandRelatedMonth: true,
-            targetMonth: { year, month },
+            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
         });
         if (!chotCheck.ok) {
             return res.status(400).json({
@@ -3994,17 +4215,21 @@ router.get('/api/baocao/export-an/', loginRequired, async (req, res) => {
 /** GET /api/baocao/export-ngu/?thang=MM&nam=YYYY - Xuất báo cáo điểm danh ngủ chính thức theo tháng */
 router.get('/api/baocao/export-ngu/', loginRequired, async (req, res) => {
     try {
-        const { thang, nam } = req.query;
+        const { thang, nam, tu_ngay, den_ngay } = req.query;
         const year = parseInt(nam) || new Date().getFullYear();
         const month = parseInt(thang) || (new Date().getMonth() + 1);
-        const start = `${year}-${String(month).padStart(2, '0')}-01`;
-        const end = getLastDayYMD(year, month);
+        const start = (tu_ngay && /^\d{4}-\d{2}-\d{2}$/.test(tu_ngay))
+            ? tu_ngay
+            : `${year}-${String(month).padStart(2, '0')}-01`;
+        const end = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
+            ? den_ngay
+            : getLastDayYMD(year, month);
 
-        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được xuất danh sách học sinh
+        // Ràng buộc: Chưa chốt điểm danh hoặc vượt quá ngày cho phép thì không được xuất danh sách học sinh
         const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
             loaiTruc: 1,
             expandRelatedMonth: true,
-            targetMonth: { year, month },
+            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
         });
         if (!chotCheck.ok) {
             return res.status(400).json({
@@ -4621,8 +4846,10 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
 
 // ── Helper tính tiền trực giáo viên theo khoảng ngày ─────────────────
 async function calculateTeacherDutySalary(start, end) {
-    const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-    const effectiveEnd = end > todayVN ? todayVN : end;
+    const reportWindow = await getReportMaxAllowedDate();
+    const todayVN = reportWindow.todayVN;
+    const maxAllowedDate = reportWindow.maxAllowedDate;
+    const effectiveEnd = end > maxAllowedDate ? maxAllowedDate : end;
 
     let phanCong = [];
     if (start <= effectiveEnd) {
@@ -4800,9 +5027,144 @@ async function calculateTeacherDutySalary(start, end) {
         totCaNgu,
         totTien,
         todayVN,
+        maxAllowedDate,
         effectiveEnd
     };
 }
+
+/** Helper tính dữ liệu Bảng Chấm Công Công tác Y tế & Công tác Thiết bị điện (Mai Quỳnh Châu & Trần Nhật Tân) */
+async function fetchYTeReportData(startDate, endDate, precomputedWorkDays = null, precomputedAllTeachers = null, precomputedDonGiaYTe = null) {
+    const reportWindow = await getReportMaxAllowedDate();
+    const effectiveEnd = endDate > reportWindow.maxAllowedDate ? reportWindow.maxAllowedDate : endDate;
+    let donGiaYTe = precomputedDonGiaYTe;
+    let donGiaThietBi = 100000;
+    const [cauHinh, dmSpecial] = await Promise.all([
+        CauHinhHeThong.findOne(),
+        KeToanDanhMucKhoanChi.findAll({ where: { ma_khoan_chi: { [Op.in]: ['y_te', 'thiet_bi'] } } }).catch(() => []),
+    ]);
+    const dmMap = {};
+    (dmSpecial || []).forEach((d) => { dmMap[d.ma_khoan_chi] = d; });
+
+    if (!(Number(donGiaYTe) > 0)) {
+        donGiaYTe = 70000;
+        if (cauHinh && cauHinh.phu_cap_y_te) {
+            donGiaYTe = parseInt(cauHinh.phu_cap_y_te, 10) || 70000;
+        }
+        if (dmMap['y_te'] && parseFloat(dmMap['y_te'].don_gia_mac_dinh) > 0) {
+            donGiaYTe = parseFloat(dmMap['y_te'].don_gia_mac_dinh);
+        }
+    }
+    if (cauHinh && cauHinh.phu_cap_truc_tbi) {
+        donGiaThietBi = parseInt(cauHinh.phu_cap_truc_tbi, 10) || 100000;
+    }
+    if (dmMap['thiet_bi'] && parseFloat(dmMap['thiet_bi'].don_gia_mac_dinh) > 0) {
+        donGiaThietBi = parseFloat(dmMap['thiet_bi'].don_gia_mac_dinh);
+    }
+
+    let workDays = precomputedWorkDays;
+    if (!Array.isArray(workDays)) {
+        const pcAn = startDate <= effectiveEnd
+            ? await PhanCongTrucGV.findAll({
+                where: {
+                    ngay: { [Op.between]: [startDate, effectiveEnd] },
+                    loai_truc: 0,
+                    xac_nhan_truc: { [Op.ne]: false },
+                },
+                attributes: ['ngay'],
+                raw: true,
+                order: [['ngay', 'ASC']],
+            })
+            : [];
+        const uniqueDates = Array.from(new Set(pcAn.map(p => p.ngay).filter(Boolean))).sort();
+        workDays = uniqueDates.map(dateStr => {
+            const d = new Date(dateStr + 'T00:00:00');
+            const dow = d.getDay();
+            const dowStr = (dow === 1) ? '2' : (dow === 2) ? '3' : (dow === 3) ? '4' : (dow === 4) ? '5' : (dow === 5) ? '6' : (dow === 6) ? '7' : 'CN';
+            const parts = dateStr.split('-');
+            return {
+                dateStr,
+                dowStr,
+                dayMonth: `${parts[2]}/${parts[1]}`,
+                day: parseInt(parts[2], 10),
+            };
+        });
+    }
+
+    const [yTeRecords, allTeachers] = await Promise.all([
+        startDate <= effectiveEnd
+            ? DiemDanhYTe.findAll({
+                where: { ngay: { [Op.between]: [startDate, effectiveEnd] } },
+                order: [['ngay', 'ASC']],
+                raw: true,
+            })
+            : Promise.resolve([]),
+        precomputedAllTeachers
+            ? Promise.resolve(precomputedAllTeachers)
+            : GiaoVien.findAll({ attributes: ['id', 'ho_ten', 'so_tai_khoan'], raw: true }),
+    ]);
+
+    const chauTeacher = allTeachers.find(t => isMaiQuynhChauName(t.ho_ten)) || null;
+    const tanTeacher = allTeachers.find(t => isTranNhatTanName(t.ho_ten)) || null;
+    const payload = buildYTeReportPayload(workDays, yTeRecords, donGiaYTe, chauTeacher, donGiaThietBi, tanTeacher);
+    return {
+        ...payload,
+        effective_end: effectiveEnd,
+        max_allowed_date: reportWindow.maxAllowedDate,
+        don_gia_y_te: payload.stats.donGia,
+        don_gia_thiet_bi: payload.statsThietBi.donGia,
+    };
+}
+
+/** GET /api/baocao/y-te-chi-tiet/?tu_ngay=&den_ngay= - Bảng chấm công Công tác Y tế & Thiết bị điện */
+router.get('/api/baocao/y-te-chi-tiet/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'super_admin', 'hieu_truong'), async (req, res) => {
+    try {
+        let start = req.query.tu_ngay;
+        let end = req.query.den_ngay;
+        if (!start || !end) {
+            const year = req.query.nam || new Date().getFullYear();
+            const month = req.query.thang || (new Date().getMonth() + 1);
+            start = `${year}-${String(month).padStart(2, '0')}-01`;
+            end = getLastDayYMD(year, month);
+        }
+
+        const chotCheck = await checkAttendanceFinalizedForRange(start, end);
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                max_allowed_date: chotCheck.max_allowed_date,
+                unfinalized_summary: chotCheck.summary_by_date,
+            });
+        }
+
+        const [yTeData, quanLy, keToan] = await Promise.all([
+            fetchYTeReportData(start, end),
+            StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } }),
+            StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } }),
+        ]);
+
+        return res.json({
+            ok: true,
+            tu_ngay: start,
+            den_ngay: end,
+            workDays: yTeData.yTeWorkDays,
+            yTeWorkDays: yTeData.yTeWorkDays,
+            yTeList: yTeData.yTeList,
+            dailyTotalsYTe: yTeData.dailyTotalsYTe,
+            totalDaysYTe: yTeData.totalDaysYTe,
+            totalMoneyYTe: yTeData.totalMoneyYTe,
+            totalDaysThietBi: yTeData.totalDaysThietBi,
+            totalMoneyThietBi: yTeData.totalMoneyThietBi,
+            totalDaysCombined: yTeData.totalDaysCombined,
+            don_gia_y_te: yTeData.don_gia_y_te,
+            don_gia_thiet_bi: yTeData.don_gia_thiet_bi,
+            quan_ly_name: quanLy ? (quanLy.fullname || quanLy.username) : '',
+            ke_toan_name: keToan ? (keToan.fullname || keToan.username) : '',
+        });
+    } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
 
 /** GET /api/baocao/luong-gv/?tu_ngay=&den_ngay=&thang=&nam= (Tương thích ngược) */
 router.get('/api/baocao/luong-gv/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
@@ -4871,19 +5233,24 @@ router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('ke_toan
             if (chg && chg.don_gia) donGiaAn = parseFloat(chg.don_gia);
         }
 
-        // Lấy toàn bộ phân công trực ăn (loai_truc = 0) trong khoảng [start, end]
-        const phanCong = await PhanCongTrucGV.findAll({
-            where: {
-                ngay: { [Op.between]: [start, end] },
-                loai_truc: 0,
-                xac_nhan_truc: { [Op.ne]: false }
-            },
-            include: [
-                { association: 'giao_vien', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] },
-                { association: 'giao_vien_truc_thay', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] }
-            ],
-            order: [['ngay', 'ASC']]
-        });
+        const reportWindow = await getReportMaxAllowedDate();
+        const effectiveEnd = end > reportWindow.maxAllowedDate ? reportWindow.maxAllowedDate : end;
+
+        // Lấy toàn bộ phân công trực ăn (loai_truc = 0) trong khoảng [start, effectiveEnd]
+        const phanCong = start <= effectiveEnd
+            ? await PhanCongTrucGV.findAll({
+                where: {
+                    ngay: { [Op.between]: [start, effectiveEnd] },
+                    loai_truc: 0,
+                    xac_nhan_truc: { [Op.ne]: false }
+                },
+                include: [
+                    { association: 'giao_vien', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] },
+                    { association: 'giao_vien_truc_thay', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] }
+                ],
+                order: [['ngay', 'ASC']]
+            })
+            : [];
 
         // Tập hợp danh sách ngày làm việc có trực ăn
         const activeDatesSet = new Set();
@@ -5167,6 +5534,13 @@ router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('ke_toan
         const totalDaysGsBanTru = gsBanTruStats.soNgayGsPhong + gsBanTruStats.soNgayGsVinh;
         const totalMoneyGsBanTru = gsBanTruStats.tienGsPhong + gsBanTruStats.tienGsVinh;
 
+        // Tính công Trực Y tế riêng cho Cô Mai Quỳnh Châu (tách riêng với ca Giám sát / KT ATVSTP)
+        const dmYTe = await KeToanDanhMucKhoanChi.findOne({ where: { ma_khoan_chi: 'y_te' } }).catch(() => null);
+        if (dmYTe && parseFloat(dmYTe.don_gia_mac_dinh) > 0) {
+            donGiaYTe = parseFloat(dmYTe.don_gia_mac_dinh);
+        }
+        const yTeData = await fetchYTeReportData(start, end, workDays, allTeachers, donGiaYTe);
+
         const quanLy = await StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } });
         const keToan = await StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } });
 
@@ -5177,23 +5551,32 @@ router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('ke_toan
             don_gia_an: donGiaAn,
             don_gia_ngu: donGiaNgu,
             don_gia_y_te: donGiaYTe,
+            don_gia_thiet_bi: yTeData.don_gia_thiet_bi,
             don_gia_gs_ban_tru: donGiaGsBanTru,
             so_ngay_gs_phong: gsBanTruStats.soNgayGsPhong,
             so_ngay_gs_vinh: gsBanTruStats.soNgayGsVinh,
             workDays,
+            yTeWorkDays: yTeData.yTeWorkDays,
             gvList,
             gvNguList,
             gsBanTruList,
+            yTeList: yTeData.yTeList,
             nguMap,
             dailyTotals,
             dailyTotalsNgu,
             dailyTotalsGsBanTru,
+            dailyTotalsYTe: yTeData.dailyTotalsYTe,
             totalDays,
             totalMoney,
             totalDaysNgu,
             totalMoneyNgu,
             totalDaysGsBanTru,
             totalMoneyGsBanTru,
+            totalDaysYTe: yTeData.totalDaysYTe,
+            totalMoneyYTe: yTeData.totalMoneyYTe,
+            totalDaysThietBi: yTeData.totalDaysThietBi,
+            totalMoneyThietBi: yTeData.totalMoneyThietBi,
+            totalDaysCombined: yTeData.totalDaysCombined,
             quan_ly_name: quanLy ? (quanLy.fullname || quanLy.username) : '',
             ke_toan_name: keToan ? (keToan.fullname || keToan.username) : ''
         });
@@ -5206,7 +5589,8 @@ router.get('/api/baocao/cong-an-chi-tiet/', loginRequired, roleRequired('ke_toan
 /** GET /api/baocao/ky-truc/ - Danh sách các kỳ trực giáo viên kèm trạng thái thanh toán */
 router.get('/api/baocao/ky-truc/', loginRequired, roleRequired('ke_toan', 'super_admin'), async (req, res) => {
     try {
-        let list = await KyTrucGV.findAll({ order: [['tu_ngay', 'ASC']] });
+        await syncKyTrucFromKeToan();
+        let list = await KyTrucGV.findAll({ order: [['tu_ngay', 'ASC'], ['id', 'ASC']] });
         if (list.length === 0) {
             const firstKy = await KyTrucGV.create({
                 ten_ky: 'Kỳ 1',
@@ -5218,7 +5602,9 @@ router.get('/api/baocao/ky-truc/', loginRequired, roleRequired('ke_toan', 'super
             list = [firstKy];
         }
 
-        const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+        const reportWindow = await getReportMaxAllowedDate();
+        const todayVN = reportWindow.todayVN;
+        const maxAllowedDate = reportWindow.maxAllowedDate;
 
         const result = [];
         for (const item of list) {
@@ -5231,14 +5617,18 @@ router.get('/api/baocao/ky-truc/', loginRequired, roleRequired('ke_toan', 'super
 
             let tien_phat_sinh = 0;
             if (k.trang_thai === 'dang_dien_ra') {
-                const calc = await calculateTeacherDutySalary(k.tu_ngay, todayVN);
+                const effectiveEnd = k.den_ngay ? (k.den_ngay > maxAllowedDate ? maxAllowedDate : k.den_ngay) : maxAllowedDate;
+                const calc = await calculateTeacherDutySalary(k.tu_ngay, effectiveEnd);
                 tien_phat_sinh = calc.totTien;
                 k.tong_ca_an = calc.totCaAn;
                 k.tong_ca_ngu = calc.totCaNgu;
                 k.tong_so_gv = calc.gvList.length;
+                k.effective_end = effectiveEnd;
             } else {
                 tien_phat_sinh = parseFloat(k.tong_tien || 0);
+                k.effective_end = k.den_ngay;
             }
+            k.max_allowed_date = maxAllowedDate;
 
             k.tien_phat_sinh = tien_phat_sinh;
             k.da_thanh_toan = da_thanh_toan;
@@ -5372,8 +5762,7 @@ router.post('/api/baocao/ky-truc/:id/chot', loginRequired, roleRequired('ke_toan
                 where: {
                     [Op.or]: [
                         { tu_ngay: tuNgayChot },
-                        { id: ky.id },
-                        { trang_thai: 'dang_dien_ra' },
+                        { ten_ky: ky.ten_ky },
                     ],
                 },
                 order: [['id', 'DESC']],
@@ -5394,16 +5783,19 @@ router.post('/api/baocao/ky-truc/:id/chot', loginRequired, roleRequired('ke_toan
             console.warn('Lỗi đồng bộ KeToanKyTongHop khi chốt kỳ trực:', syncKtErr.message);
         }
 
-        // Tạo kỳ mới bắt đầu từ ngày kế tiếp
+        // Tạo kỳ mới bắt đầu từ ngày kế tiếp (chỉ tạo nếu chưa tồn tại kỳ trùng tu_ngay)
         const nextStart = addDays(den_ngay, 1);
-        const count = await KyTrucGV.count();
-        const nextKy = await KyTrucGV.create({
-            ten_ky: `Kỳ ${count + 1}`,
-            tu_ngay: nextStart,
-            den_ngay: null,
-            trang_thai: 'dang_dien_ra',
-            nam_hoc: ky.nam_hoc,
-        });
+        let nextKy = await KyTrucGV.findOne({ where: { tu_ngay: nextStart } });
+        if (!nextKy) {
+            const count = await KyTrucGV.count();
+            nextKy = await KyTrucGV.create({
+                ten_ky: `Kỳ ${count + 1}`,
+                tu_ngay: nextStart,
+                den_ngay: null,
+                trang_thai: 'dang_dien_ra',
+                nam_hoc: ky.nam_hoc,
+            });
+        }
 
         // Đồng bộ tạo kỳ mới bên Kế toán KeToanKyTongHop
         try {
@@ -5513,8 +5905,12 @@ router.get('/api/baocao/ky-truc/:id/chi-tiet', loginRequired, roleRequired('ke_t
         const ky = await KyTrucGV.findByPk(req.params.id);
         if (!ky) return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ trực' });
 
-        const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-        const endDate = ky.trang_thai === 'da_chot' ? ky.den_ngay : (ky.den_ngay || todayVN);
+        const reportWindow = await getReportMaxAllowedDate();
+        const todayVN = reportWindow.todayVN;
+        const maxAllowedDate = reportWindow.maxAllowedDate;
+        const endDate = ky.trang_thai === 'da_chot'
+            ? ky.den_ngay
+            : (ky.den_ngay ? (ky.den_ngay > maxAllowedDate ? maxAllowedDate : ky.den_ngay) : maxAllowedDate);
 
         const calc = await calculateTeacherDutySalary(ky.tu_ngay, endDate);
 
@@ -5561,14 +5957,20 @@ router.get('/api/baocao/ky-truc/:id/chi-tiet', loginRequired, roleRequired('ke_t
             trang_thai_thanh_toan = 'thanh_toan_mot_phan';
         }
 
-        const quanLy = await StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } });
-        const keToan = await StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } });
+        const [yTeData, quanLy, keToan] = await Promise.all([
+            fetchYTeReportData(ky.tu_ngay, endDate),
+            StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } }),
+            StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } }),
+        ]);
 
         return res.json({
             ok: true,
             ky: ky.toJSON(),
+            effective_end: calc.effectiveEnd,
+            max_allowed_date: maxAllowedDate,
             data: gvListWithPayment,
             gv_list: gvListWithPayment,
+            yTeData,
             summary: {
                 tong_so_gv: gvListWithPayment.length,
                 totCaAn: calc.totCaAn,
@@ -5578,6 +5980,7 @@ router.get('/api/baocao/ky-truc/:id/chi-tiet', loginRequired, roleRequired('ke_t
                 totConLai,
                 trang_thai_thanh_toan,
                 today: todayVN,
+                maxAllowedDate,
                 effectiveEnd: calc.effectiveEnd
             },
             lich_su_thanh_toan: allPayments,
@@ -5767,8 +6170,18 @@ router.get('/api/baocao/thong-ke-luong-gv/', loginRequired, roleRequired('ke_toa
             return res.status(400).json({ ok: false, error: 'Từ ngày không được lớn hơn Đến ngày' });
         }
 
-        const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-        const effectiveEnd = den_ngay > todayVN ? todayVN : den_ngay;
+        const chotCheck = await checkAttendanceFinalizedForRange(tu_ngay, den_ngay);
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                max_allowed_date: chotCheck.max_allowed_date,
+                unfinalized_summary: chotCheck.summary_by_date,
+            });
+        }
+
+        const todayVN = chotCheck.today || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+        const effectiveEnd = den_ngay;
 
         // 1. Tính toán ca trực và tiền trực phát sinh chính xác cho các ca trong khoảng [tu_ngay, effectiveEnd]
         const calc = await calculateTeacherDutySalary(tu_ngay, effectiveEnd);
@@ -5857,14 +6270,18 @@ router.get('/api/baocao/thong-ke-luong-gv/', loginRequired, roleRequired('ke_toa
         const totDaThanhToan = gvListWithRatio.reduce((s, g) => s + g.da_thanh_toan, 0);
         const totConLai = Math.max(0, totTienPhatSinh - totDaThanhToan);
 
-        const quanLy = await StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } });
-        const keToan = await StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } });
+        const [yTeData, quanLy, keToan] = await Promise.all([
+            fetchYTeReportData(tu_ngay, effectiveEnd),
+            StaffUser.findOne({ where: { role: 'quan_ly', is_active: true } }),
+            StaffUser.findOne({ where: { role: 'ke_toan', is_active: true } }),
+        ]);
 
         return res.json({
             ok: true,
             tu_ngay,
             den_ngay: effectiveEnd,
             data: gvListWithRatio,
+            yTeData,
             summary: {
                 tu_ngay,
                 den_ngay: effectiveEnd,
@@ -7565,566 +7982,6 @@ router.post('/api/baocaotruc/gui-bao-cao', loginRequired, async (req, res) => {
         });
     } catch (err) {
         console.error('Lỗi gửi báo cáo trực từ phần mềm:', err);
-        return res.status(500).json({ ok: false, error: err.message });
-    }
-});
-
-// ═══════════════════════════════════════════════════════════════════
-// TÀI CHÍNH & SỔ THU TIỀN BÁN TRÚ (ThuTienBanTru)
-// ═══════════════════════════════════════════════════════════════════
-
-/**
- * GET /api/taichinh/so-thu-tien/
- * Lấy danh sách thu tiền bán trú theo Đợt hoặc Tháng
- */
-router.get('/api/taichinh/so-thu-tien/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan', 'hieu_truong'), async (req, res) => {
-    try {
-        const { dot, thang, nam, lop, nam_hoc } = req.query;
-        let start, end, dotObj = null, isKhoa = false;
-
-        const currentYear = parseInt(nam, 10) || new Date().getFullYear();
-
-        if (dot) {
-            dotObj = await CauHinhDotThanhToan.findOne({
-                where: { dot: parseInt(dot, 10), ...(nam_hoc ? { nam_hoc } : {}) }
-            });
-            if (dotObj) {
-                start = dotObj.tu_ngay;
-                end = dotObj.den_ngay;
-                isKhoa = Boolean(dotObj.is_khoa);
-            }
-        }
-
-        if (!start || !end) {
-            const m = parseInt(thang, 10) || (new Date().getMonth() + 1);
-            start = `${currentYear}-${String(m).padStart(2, '0')}-01`;
-            end = getLastDayYMD(currentYear, m);
-            // Kiểm tra xem khoảng ngày này có bị khóa bởi đợt nào không
-            const lockedDot = await CauHinhDotThanhToan.findOne({
-                where: {
-                    is_khoa: true,
-                    tu_ngay: { [Op.lte]: end },
-                    den_ngay: { [Op.gte]: start }
-                }
-            });
-            if (lockedDot) isKhoa = true;
-        }
-
-        // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được tính tiền / thu tiền học sinh
-        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
-            expandRelatedMonth: true,
-            targetMonth: (!dot && thang) ? { year: currentYear, month: parseInt(thang, 10) } : null,
-        });
-        if (!chotCheck.ok) {
-            return res.json({
-                ok: true,
-                chua_chot_error: chotCheck.error_message,
-                unfinalized_summary: chotCheck.summary_by_date,
-                dot: dot ? parseInt(dot, 10) : null,
-                thang: thang ? parseInt(thang, 10) : null,
-                nam: currentYear,
-                tu_ngay: start,
-                den_ngay: end,
-                is_khoa: isKhoa,
-                dot_label: dotObj?.label || `Tháng ${thang}/${currentYear}`,
-                summary: {
-                    tong_hs: 0,
-                    tong_phai_thu: 0,
-                    tong_da_thu: 0,
-                    tong_mien_giam: 0,
-                    tong_con_lai: 0,
-                    so_hs_da_thu: 0,
-                    so_hs_chua_thu: 0,
-                },
-                data: [],
-            });
-        }
-
-        // Lấy danh sách ngày có ca ăn bán trú
-        const pcAn = await PhanCongTrucGV.findAll({
-            where: { ngay: { [Op.between]: [start, end] }, loai_truc: 0 },
-            attributes: [[sequelize.fn('DISTINCT', sequelize.col('ngay')), 'ngay']],
-            raw: true
-        });
-        const ngayAn = pcAn.map(r => r.ngay).sort();
-
-        // Lấy cấu hình giá ăn HS
-        const [cauhinh] = await CauHinhHeThong.findOrCreate({
-            where: { id: 1 },
-            defaults: { nam_hoc: '2026-2027', tien_an: 38000 }
-        });
-        const defaultTienAn = cauhinh?.tien_an || 38000;
-        const allGiaTienAnHS = await CauHinhGia.findAll({
-            where: { loai_truc: 2, ngay_ap_dung: { [Op.lte]: end } },
-            order: [['ngay_ap_dung', 'ASC']],
-            raw: true
-        });
-        const getDonGiaHS = (ngay) => {
-            const matched = allGiaTienAnHS.filter(g => g.ngay_ap_dung <= ngay).pop();
-            return matched ? parseFloat(matched.don_gia) : defaultTienAn;
-        };
-
-        // Lấy danh sách HS hợp lệ trong kỳ
-        const hsWhere = {
-            [Op.and]: [
-                {
-                    [Op.or]: [
-                        { dang_hoc: true },
-                        { ngay_rut: { [Op.gte]: start } }
-                    ]
-                },
-                {
-                    [Op.or]: [
-                        { ngay_vao: null },
-                        { ngay_vao: { [Op.lte]: end } }
-                    ]
-                }
-            ]
-        };
-        if (lop) hsWhere.lop = lop;
-
-        const hsList = await HocSinh.findAll({
-            where: hsWhere,
-            attributes: ['id', 'ho_ten', 'lop', 'gioi_tinh', 'dang_hoc', 'ngay_vao', 'ngay_rut'],
-            order: [['lop', 'ASC'], ['ho_ten', 'ASC']]
-        });
-        const hsIds = hsList.map(h => h.id);
-
-        // Lấy cấu hình ngày đặc biệt
-        const cauhinhNgayList = await CauHinhNgay.findAll({ where: { ngay: { [Op.between]: [start, end] } } });
-        const cauhinhNgayMap = {};
-        cauhinhNgayList.forEach(c => { cauhinhNgayMap[c.ngay] = c; });
-
-        // Lấy điểm danh ăn của HS
-        const ddRecords = await DiemDanhHS.findAll({
-            where: { ma_hs_id: { [Op.in]: hsIds }, ngay: { [Op.between]: [start, end] } },
-            attributes: ['ma_hs_id', 'ngay', 'diem_danh_an']
-        });
-        const ddMap = {};
-        ddRecords.forEach(r => {
-            if (!ddMap[r.ma_hs_id]) ddMap[r.ma_hs_id] = {};
-            ddMap[r.ma_hs_id][r.ngay] = r.diem_danh_an;
-        });
-
-        // Lấy các bản ghi ThuTienBanTru đã có trong CSDL
-        const ttWhere = {
-            ma_hs_id: { [Op.in]: hsIds },
-            nam: currentYear
-        };
-        if (dot) ttWhere.dot = parseInt(dot, 10);
-        else if (thang) ttWhere.thang = parseInt(thang, 10);
-
-        const thuTienRecords = await ThuTienBanTru.findAll({
-            where: ttWhere,
-            include: [{ model: StaffUser, as: 'nguoi_thu', attributes: ['id', 'username', 'fullname'] }]
-        });
-        const ttMap = {};
-        thuTienRecords.forEach(r => { ttMap[r.ma_hs_id] = r; });
-
-        let tongPhaiThu = 0;
-        let tongDaThu = 0;
-        let tongMienGiam = 0;
-        let tongConLai = 0;
-        let countDaThu = 0;
-        let countChuaThu = 0;
-
-        const data = hsList.map(hs => {
-            const recs = ddMap[hs.id] || {};
-            const existingTT = ttMap[hs.id];
-
-            // Tính số ngày phải ăn theo lịch
-            const phaiAn = ngayAn.filter(ngay => {
-                if (hs.ngay_vao && ngay < hs.ngay_vao) return false;
-                if (hs.ngay_rut && ngay >= hs.ngay_rut) return false;
-                if (hs.dang_hoc === false && (!hs.ngay_rut || ngay >= hs.ngay_rut)) return false;
-                return isHsAllowed(hs, cauhinhNgayMap[ngay] || null);
-            });
-
-            // Tiền ăn thực tế phải nộp (ngày nghỉ có phép trừ tiền)
-            let calculatedPhaiThu = 0;
-            let soBuoiAn = 0;
-            let soBuoiPhep = 0;
-            phaiAn.forEach(ng => {
-                if (recs[ng] === 2) {
-                    soBuoiPhep++;
-                } else {
-                    soBuoiAn++;
-                    calculatedPhaiThu += getDonGiaHS(ng);
-                }
-            });
-
-            const soTienPhaiThu = existingTT ? parseFloat(existingTT.so_tien_phai_thu) : calculatedPhaiThu;
-            const soTienDaThu = existingTT ? parseFloat(existingTT.so_tien_da_thu) : 0;
-            const soTienMienGiam = existingTT ? parseFloat(existingTT.so_tien_mien_giam) : 0;
-            const conLai = Math.max(0, soTienPhaiThu - soTienDaThu - soTienMienGiam);
-
-            let trangThai = 0;
-            if (existingTT) {
-                trangThai = existingTT.trang_thai;
-            } else {
-                if (soTienMienGiam >= soTienPhaiThu && soTienPhaiThu > 0) trangThai = 3;
-                else if (soTienDaThu >= soTienPhaiThu && soTienPhaiThu > 0) trangThai = 1;
-                else if (soTienDaThu > 0) trangThai = 2;
-                else trangThai = 0;
-            }
-
-            if (trangThai === 1 || trangThai === 3) countDaThu++;
-            else countChuaThu++;
-
-            tongPhaiThu += soTienPhaiThu;
-            tongDaThu += soTienDaThu;
-            tongMienGiam += soTienMienGiam;
-            tongConLai += conLai;
-
-            return {
-                id: existingTT ? existingTT.id : null,
-                ma_hs_id: hs.id,
-                ho_ten: hs.ho_ten,
-                lop: hs.lop,
-                gioi_tinh: hs.gioi_tinh,
-                dang_hoc: hs.dang_hoc,
-                ngay_vao: hs.ngay_vao,
-                ngay_rut: hs.ngay_rut,
-                tong_buoi_an: phaiAn.length,
-                so_buoi_an: soBuoiAn,
-                so_buoi_phep: soBuoiPhep,
-                so_phieu: existingTT?.so_phieu || '',
-                so_tien_phai_thu: soTienPhaiThu,
-                so_tien_da_thu: soTienDaThu,
-                so_tien_mien_giam: soTienMienGiam,
-                ly_do_mien_giam: existingTT?.ly_do_mien_giam || '',
-                con_lai: conLai,
-                trang_thai: trangThai,
-                hinh_thuc_thu: existingTT?.hinh_thuc_thu || '',
-                ngay_thu: existingTT?.ngay_thu || null,
-                nguoi_thu: existingTT?.nguoi_thu?.fullname || existingTT?.nguoi_thu?.username || '',
-                ghi_chu: existingTT?.ghi_chu || '',
-                is_khoa: Boolean(isKhoa || existingTT?.is_khoa)
-            };
-        });
-
-        return res.json({
-            ok: true,
-            dot: dot ? parseInt(dot, 10) : null,
-            thang: thang ? parseInt(thang, 10) : null,
-            nam: currentYear,
-            tu_ngay: start,
-            den_ngay: end,
-            is_khoa: isKhoa,
-            dot_label: dotObj?.label || `Tháng ${thang}/${currentYear}`,
-            summary: {
-                tong_hs: data.length,
-                tong_phai_thu: tongPhaiThu,
-                tong_da_thu: tongDaThu,
-                tong_mien_giam: tongMienGiam,
-                tong_con_lai: tongConLai,
-                so_hs_da_thu: countDaThu,
-                so_hs_chua_thu: countChuaThu
-            },
-            data
-        });
-    } catch (err) {
-        return res.status(500).json({ ok: false, error: err.message });
-    }
-});
-
-/**
- * POST /api/taichinh/thu-tien/
- * Thu tiền bán trú cho học sinh (hoặc cập nhật phiếu thu)
- */
-router.post('/api/taichinh/thu-tien/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan'), async (req, res) => {
-    try {
-        const { ma_hs_id, dot, thang, nam, so_tien_da_thu, hinh_thuc_thu, so_phieu, ghi_chu, ngay_thu, so_tien_phai_thu } = req.body;
-        if (!ma_hs_id) {
-            return res.status(400).json({ ok: false, error: 'Thiếu mã học sinh' });
-        }
-
-        const currentYear = parseInt(nam, 10) || new Date().getFullYear();
-        const dotNum = dot ? parseInt(dot, 10) : null;
-        const thangNum = thang ? parseInt(thang, 10) : null;
-
-        // Kiểm tra khóa sổ đợt & kiểm tra chốt điểm danh
-        let checkStart, checkEnd;
-        if (dotNum) {
-            const dotObj = await CauHinhDotThanhToan.findOne({ where: { dot: dotNum } });
-            if (dotObj && dotObj.is_khoa) {
-                return res.status(403).json({ ok: false, error: `Đợt thanh toán "${dotObj.label}" đã bị khóa sổ. Không thể thu tiền hoặc cập nhật.` });
-            }
-            if (dotObj) {
-                checkStart = dotObj.tu_ngay;
-                checkEnd = dotObj.den_ngay;
-            }
-        }
-        if (!checkStart || !checkEnd) {
-            const m = thangNum || (new Date().getMonth() + 1);
-            checkStart = `${currentYear}-${String(m).padStart(2, '0')}-01`;
-            checkEnd = getLastDayYMD(currentYear, m);
-        }
-        const chotCheck = await checkAttendanceFinalizedForRange(checkStart, checkEnd, {
-            expandRelatedMonth: true,
-            targetMonth: (!dotNum && thangNum) ? { year: currentYear, month: thangNum } : null,
-        });
-        if (!chotCheck.ok) {
-            return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
-        }
-
-        let record = await ThuTienBanTru.findOne({
-            where: {
-                ma_hs_id,
-                dot: dotNum,
-                thang: thangNum,
-                nam: currentYear
-            }
-        });
-
-        if (record && record.is_khoa) {
-            return res.status(403).json({ ok: false, error: 'Bản ghi thu tiền này đã bị khóa sổ kế toán.' });
-        }
-
-        const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-        const defaultSoPhieu = `PT-${dotNum ? `D${dotNum}` : `T${thangNum}`}-${currentYear}-${ma_hs_id}`;
-
-        const phaiThu = (so_tien_phai_thu !== undefined) ? parseFloat(so_tien_phai_thu) : (record ? parseFloat(record.so_tien_phai_thu) : 0);
-        const daThu = parseFloat(so_tien_da_thu) || 0;
-        const mienGiam = record ? parseFloat(record.so_tien_mien_giam) : 0;
-
-        let trangThai = 0;
-        if (mienGiam >= phaiThu && phaiThu > 0) trangThai = 3;
-        else if (daThu + mienGiam >= phaiThu && phaiThu > 0) trangThai = 1;
-        else if (daThu > 0) trangThai = 2;
-        else trangThai = 0;
-
-        if (!record) {
-            record = await ThuTienBanTru.create({
-                ma_hs_id,
-                dot: dotNum,
-                thang: thangNum,
-                nam: currentYear,
-                so_phieu: so_phieu || defaultSoPhieu,
-                so_tien_phai_thu: phaiThu,
-                so_tien_da_thu: daThu,
-                so_tien_mien_giam: mienGiam,
-                trang_thai: trangThai,
-                hinh_thuc_thu: hinh_thuc_thu || 'tien_mat',
-                ngay_thu: ngay_thu || today,
-                nguoi_thu_id: req.user.id,
-                ghi_chu: ghi_chu || null
-            });
-        } else {
-            record.so_tien_da_thu = daThu;
-            if (so_tien_phai_thu !== undefined) record.so_tien_phai_thu = phaiThu;
-            record.trang_thai = trangThai;
-            if (hinh_thuc_thu) record.hinh_thuc_thu = hinh_thuc_thu;
-            if (so_phieu) record.so_phieu = so_phieu;
-            record.ngay_thu = ngay_thu || record.ngay_thu || today;
-            record.nguoi_thu_id = req.user.id;
-            if (ghi_chu !== undefined) record.ghi_chu = ghi_chu;
-            await record.save();
-        }
-
-        return res.json({ ok: true, message: 'Lưu thông tin thu tiền thành công', record });
-    } catch (err) {
-        return res.status(500).json({ ok: false, error: err.message });
-    }
-});
-
-/**
- * POST /api/taichinh/mien-giam/
- * Cập nhật số tiền miễn giảm & lý do cho học sinh
- */
-router.post('/api/taichinh/mien-giam/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan'), async (req, res) => {
-    try {
-        const { ma_hs_id, dot, thang, nam, so_tien_mien_giam, ly_do_mien_giam, so_tien_phai_thu } = req.body;
-        if (!ma_hs_id) {
-            return res.status(400).json({ ok: false, error: 'Thiếu mã học sinh' });
-        }
-
-        const currentYear = parseInt(nam, 10) || new Date().getFullYear();
-        const dotNum = dot ? parseInt(dot, 10) : null;
-        const thangNum = thang ? parseInt(thang, 10) : null;
-
-        if (dotNum) {
-            const dotObj = await CauHinhDotThanhToan.findOne({ where: { dot: dotNum } });
-            if (dotObj && dotObj.is_khoa) {
-                return res.status(403).json({ ok: false, error: `Đợt thanh toán "${dotObj.label}" đã bị khóa sổ.` });
-            }
-        }
-
-        let record = await ThuTienBanTru.findOne({
-            where: { ma_hs_id, dot: dotNum, thang: thangNum, nam: currentYear }
-        });
-
-        if (record && record.is_khoa) {
-            return res.status(403).json({ ok: false, error: 'Bản ghi này đã bị khóa sổ kế toán.' });
-        }
-
-        const phaiThu = (so_tien_phai_thu !== undefined) ? parseFloat(so_tien_phai_thu) : (record ? parseFloat(record.so_tien_phai_thu) : 0);
-        const daThu = record ? parseFloat(record.so_tien_da_thu) : 0;
-        const mienGiam = parseFloat(so_tien_mien_giam) || 0;
-
-        let trangThai = 0;
-        if (mienGiam >= phaiThu && phaiThu > 0) trangThai = 3;
-        else if (daThu + mienGiam >= phaiThu && phaiThu > 0) trangThai = 1;
-        else if (daThu > 0) trangThai = 2;
-        else trangThai = 0;
-
-        if (!record) {
-            record = await ThuTienBanTru.create({
-                ma_hs_id,
-                dot: dotNum,
-                thang: thangNum,
-                nam: currentYear,
-                so_tien_phai_thu: phaiThu,
-                so_tien_da_thu: daThu,
-                so_tien_mien_giam: mienGiam,
-                ly_do_mien_giam: ly_do_mien_giam || null,
-                trang_thai: trangThai,
-                nguoi_thu_id: req.user.id
-            });
-        } else {
-            record.so_tien_mien_giam = mienGiam;
-            if (ly_do_mien_giam !== undefined) record.ly_do_mien_giam = ly_do_mien_giam;
-            if (so_tien_phai_thu !== undefined) record.so_tien_phai_thu = phaiThu;
-            record.trang_thai = trangThai;
-            await record.save();
-        }
-
-        return res.json({ ok: true, message: 'Cập nhật miễn giảm thành công', record });
-    } catch (err) {
-        return res.status(500).json({ ok: false, error: err.message });
-    }
-});
-
-/**
- * POST /api/taichinh/dong-bo-phai-thu/
- * Đồng bộ toàn bộ số tiền phải thu từ dữ liệu điểm danh sang bảng ThuTienBanTru
- */
-router.post('/api/taichinh/dong-bo-phai-thu/', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan'), async (req, res) => {
-    try {
-        const { dot, thang, nam, nam_hoc } = req.body;
-        const currentYear = parseInt(nam, 10) || new Date().getFullYear();
-        const dotNum = dot ? parseInt(dot, 10) : null;
-        const thangNum = thang ? parseInt(thang, 10) : null;
-
-        let start, end;
-        if (dotNum) {
-            const dotObj = await CauHinhDotThanhToan.findOne({
-                where: { dot: dotNum, ...(nam_hoc ? { nam_hoc } : {}) }
-            });
-            if (!dotObj) return res.status(404).json({ ok: false, error: 'Không tìm thấy cấu hình đợt thanh toán' });
-            if (dotObj.is_khoa) return res.status(403).json({ ok: false, error: `Đợt thanh toán "${dotObj.label}" đã bị khóa sổ.` });
-            start = dotObj.tu_ngay;
-            end = dotObj.den_ngay;
-        } else {
-            const m = thangNum || (new Date().getMonth() + 1);
-            start = `${currentYear}-${String(m).padStart(2, '0')}-01`;
-            end = getLastDayYMD(currentYear, m);
-        }
-
-        const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
-            expandRelatedMonth: true,
-            targetMonth: (!dotNum && thangNum) ? { year: currentYear, month: thangNum } : null,
-        });
-        if (!chotCheck.ok) {
-            return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
-        }
-
-        // Lấy ngày bán trú ăn
-        const pcAn = await PhanCongTrucGV.findAll({
-            where: { ngay: { [Op.between]: [start, end] }, loai_truc: 0 },
-            attributes: [[sequelize.fn('DISTINCT', sequelize.col('ngay')), 'ngay']],
-            raw: true
-        });
-        const ngayAn = pcAn.map(r => r.ngay).sort();
-
-        // Lấy giá ăn HS
-        const [cauhinh] = await CauHinhHeThong.findOrCreate({ where: { id: 1 }, defaults: { tien_an: 38000 } });
-        const defaultTienAn = cauhinh?.tien_an || 38000;
-        const allGiaTienAnHS = await CauHinhGia.findAll({
-            where: { loai_truc: 2, ngay_ap_dung: { [Op.lte]: end } },
-            order: [['ngay_ap_dung', 'ASC']],
-            raw: true
-        });
-        const getDonGiaHS = (ngay) => {
-            const matched = allGiaTienAnHS.filter(g => g.ngay_ap_dung <= ngay).pop();
-            return matched ? parseFloat(matched.don_gia) : defaultTienAn;
-        };
-
-        const hsList = await HocSinh.findAll({
-            where: {
-                [Op.and]: [
-                    { [Op.or]: [{ dang_hoc: true }, { ngay_rut: { [Op.gte]: start } }] },
-                    { [Op.or]: [{ ngay_vao: null }, { ngay_vao: { [Op.lte]: end } }] }
-                ]
-            },
-            attributes: ['id', 'ngay_vao', 'ngay_rut', 'lop']
-        });
-        const hsIds = hsList.map(h => h.id);
-
-        const cauhinhNgayList = await CauHinhNgay.findAll({ where: { ngay: { [Op.between]: [start, end] } } });
-        const cauhinhNgayMap = {};
-        cauhinhNgayList.forEach(c => { cauhinhNgayMap[c.ngay] = c; });
-
-        const ddRecords = await DiemDanhHS.findAll({
-            where: { ma_hs_id: { [Op.in]: hsIds }, ngay: { [Op.between]: [start, end] } },
-            attributes: ['ma_hs_id', 'ngay', 'diem_danh_an']
-        });
-        const ddMap = {};
-        ddRecords.forEach(r => {
-            if (!ddMap[r.ma_hs_id]) ddMap[r.ma_hs_id] = {};
-            ddMap[r.ma_hs_id][r.ngay] = r.diem_danh_an;
-        });
-
-        let updatedCount = 0;
-        for (const hs of hsList) {
-            const recs = ddMap[hs.id] || {};
-            const phaiAn = ngayAn.filter(ngay => {
-                if (hs.ngay_vao && ngay < hs.ngay_vao) return false;
-                if (hs.ngay_rut && ngay >= hs.ngay_rut) return false;
-                if (hs.dang_hoc === false && (!hs.ngay_rut || ngay >= hs.ngay_rut)) return false;
-                return isHsAllowed(hs, cauhinhNgayMap[ngay] || null);
-            });
-
-            let phaiThu = 0;
-            phaiAn.forEach(ng => {
-                if (recs[ng] !== 2) {
-                    phaiThu += getDonGiaHS(ng);
-                }
-            });
-
-            const existing = await ThuTienBanTru.findOne({
-                where: { ma_hs_id: hs.id, dot: dotNum, thang: thangNum, nam: currentYear }
-            });
-
-            if (existing) {
-                if (!existing.is_khoa) {
-                    existing.so_tien_phai_thu = phaiThu;
-                    const daThu = parseFloat(existing.so_tien_da_thu) || 0;
-                    const mienGiam = parseFloat(existing.so_tien_mien_giam) || 0;
-                    if (mienGiam >= phaiThu && phaiThu > 0) existing.trang_thai = 3;
-                    else if (daThu + mienGiam >= phaiThu && phaiThu > 0) existing.trang_thai = 1;
-                    else if (daThu > 0) existing.trang_thai = 2;
-                    else existing.trang_thai = 0;
-                    await existing.save();
-                    updatedCount++;
-                }
-            } else {
-                await ThuTienBanTru.create({
-                    ma_hs_id: hs.id,
-                    dot: dotNum,
-                    thang: thangNum,
-                    nam: currentYear,
-                    so_tien_phai_thu: phaiThu,
-                    so_tien_da_thu: 0,
-                    so_tien_mien_giam: 0,
-                    trang_thai: 0
-                });
-                updatedCount++;
-            }
-        }
-
-        return res.json({ ok: true, message: `Đồng bộ thành công ${updatedCount} học sinh`, updatedCount });
-    } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
     }
 });

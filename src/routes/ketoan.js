@@ -15,15 +15,22 @@ const {
     KeToanThanhToanChiTiet,
     KeToanLichSuThietLap,
     KyTrucGV,
+    DiemDanhYTe,
 } = require('../models');
 const { loginRequired, roleRequired } = require('../middleware/auth');
-const { checkAttendanceFinalizedForRange } = require('../utils/attendanceCheck');
+const { checkAttendanceFinalizedForRange, getReportMaxAllowedDate } = require('../utils/attendanceCheck');
 const {
     computeGsBanTruStats,
     isVuQuocPhongName,
     isHuynhDucVinhName,
 } = require('../utils/gsBanTru');
-const { resolveDirectInheritance } = require('../utils/directAllowance');
+const {
+    computeYTeStats,
+    isMaiQuynhChauName,
+    isTranNhatTanName,
+} = require('../utils/yTeAttendance');
+const { syncKyTrucFromKeToan } = require('../utils/kySync');
+const { isDirectCategory, resolveDirectInheritance } = require('../utils/directAllowance');
 
 const router = express.Router();
 
@@ -235,7 +242,9 @@ router.get('/lich-su-thiet-lap', ketoanOrAdmin, async (req, res) => {
 // GET /api/ketoan/ky-tong-hop
 router.get('/ky-tong-hop', ketoanViewOrAdmin, async (req, res) => {
     try {
-        const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+        const reportWindow = await getReportMaxAllowedDate();
+        const todayVN = reportWindow.todayVN;
+        const maxAllowedDate = reportWindow.maxAllowedDate;
 
         const list = await KeToanKyTongHop.findAll({
             order: [['tu_ngay', 'DESC'], ['id', 'DESC']],
@@ -243,9 +252,9 @@ router.get('/ky-tong-hop', ketoanViewOrAdmin, async (req, res) => {
         const mapped = [];
         for (const k of list) {
             const isSystemKy = k.ten_ky?.toLowerCase().includes('hệ thống') || k.created_by_name === 'Hệ thống';
-            // Chỉ tự động đồng bộ den_ngay theo todayVN nếu là KỲ HỆ THỐNG đang diễn ra
-            if (isSystemKy && k.trang_thai === 'dang_dien_ra' && todayVN >= k.tu_ngay && k.den_ngay !== todayVN) {
-                await k.update({ den_ngay: todayVN, ngay_lap: todayVN });
+            // Chỉ tự động đồng bộ den_ngay theo maxAllowedDate nếu là KỲ HỆ THỐNG đang diễn ra
+            if (isSystemKy && k.trang_thai === 'dang_dien_ra' && maxAllowedDate >= k.tu_ngay && k.den_ngay !== maxAllowedDate) {
+                await k.update({ den_ngay: maxAllowedDate, ngay_lap: todayVN });
             }
             const isDaChot = k.trang_thai === 'da_chot';
             const ngayLap = k.ngay_lap || (isDaChot ? (k.den_ngay || (k.ngay_chot ? String(k.ngay_chot).substring(0, 10) : todayVN)) : todayVN);
@@ -254,7 +263,7 @@ router.get('/ky-tong-hop', ketoanViewOrAdmin, async (req, res) => {
                 ngay_lap: ngayLap,
             });
         }
-        return res.json({ ok: true, data: mapped });
+        return res.json({ ok: true, data: mapped, max_allowed_date: maxAllowedDate, today: todayVN });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
     }
@@ -275,10 +284,11 @@ router.post('/ky-tong-hop', ketoanOrAdmin, async (req, res) => {
             return res.status(400).json({ ok: false, error: 'Từ ngày không được lớn hơn Đến ngày' });
         }
 
-        // Kiểm tra không được chồng lấn khoảng ngày với kỳ đã chốt (BỎ QUA KỲ HỆ THỐNG)
+        // Kiểm tra không được chồng lấn khoảng ngày với các kỳ đã có (BỎ QUA KỲ HỆ THỐNG)
         const overlapping = await KeToanKyTongHop.findOne({
             where: {
-                trang_thai: 'da_chot',
+                ten_ky: { [Op.notILike]: '%hệ thống%' },
+                [Op.or]: [{ created_by_name: null }, { created_by_name: { [Op.ne]: 'Hệ thống' } }],
                 tu_ngay: { [Op.lte]: den_ngay },
                 den_ngay: { [Op.gte]: tu_ngay },
             },
@@ -286,7 +296,17 @@ router.post('/ky-tong-hop', ketoanOrAdmin, async (req, res) => {
         if (overlapping) {
             return res.status(400).json({
                 ok: false,
-                error: `Khoảng ngày (${tu_ngay} → ${den_ngay}) bị chồng lấn với kỳ đã chốt "${overlapping.ten_ky}" (${overlapping.tu_ngay} → ${overlapping.den_ngay})! Kỳ mới không được chồng lấn ngày với kỳ đã chốt sổ.`,
+                error: `Khoảng ngày (${tu_ngay} → ${den_ngay}) bị chồng lấn với kỳ "${overlapping.ten_ky}" (${overlapping.tu_ngay} → ${overlapping.den_ngay})! Vui lòng chọn khoảng ngày không trùng lặp.`,
+            });
+        }
+
+        // Chỉ cho phép tạo kỳ khi khoảng ngày đã đến hạn cho phép và đã chốt đầy đủ điểm danh bán trú
+        const chotCheck = await checkAttendanceFinalizedForRange(tu_ngay, den_ngay);
+        if (!chotCheck.ok) {
+            return res.status(400).json({
+                ok: false,
+                error: chotCheck.error_message,
+                unfinalized_summary: chotCheck.summary_by_date,
             });
         }
 
@@ -336,6 +356,7 @@ router.post('/ky-tong-hop', ketoanOrAdmin, async (req, res) => {
             await ensureKyDataFromDb(systemKy);
         }
 
+        await syncKyTrucFromKeToan();
         return res.json({ ok: true, data: ky });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
@@ -470,10 +491,12 @@ router.get('/ky-tong-hop/:id', ketoanViewOrAdmin, async (req, res) => {
         const ky = await KeToanKyTongHop.findByPk(req.params.id);
         if (!ky) return res.status(404).json({ ok: false, error: 'Không tìm thấy kỳ tổng hợp' });
 
-        const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+        const reportWindow = await getReportMaxAllowedDate();
+        const todayVN = reportWindow.todayVN;
+        const maxAllowedDate = reportWindow.maxAllowedDate;
         const isSystemKy = ky.ten_ky?.toLowerCase().includes('hệ thống') || ky.created_by_name === 'Hệ thống';
-        if (isSystemKy && ky.trang_thai === 'dang_dien_ra' && todayVN >= ky.tu_ngay && ky.den_ngay !== todayVN) {
-            await ky.update({ den_ngay: todayVN, ngay_lap: todayVN });
+        if (isSystemKy && ky.trang_thai === 'dang_dien_ra' && maxAllowedDate >= ky.tu_ngay && ky.den_ngay !== maxAllowedDate) {
+            await ky.update({ den_ngay: maxAllowedDate, ngay_lap: todayVN });
         }
 
         // Xác định cấu hình danh mục cột khoản chi
@@ -673,6 +696,7 @@ router.get('/ky-tong-hop/:id', ketoanViewOrAdmin, async (req, res) => {
             ok: true,
             data: {
                 ky: kyPayload,
+                max_allowed_date: maxAllowedDate,
                 columns: danhMucColumns,
                 rows,
                 columnTotals,
@@ -707,7 +731,8 @@ router.put('/ky-tong-hop/:id', ketoanOrAdmin, async (req, res) => {
         const overlapping = await KeToanKyTongHop.findOne({
             where: {
                 id: { [Op.ne]: ky.id },
-                trang_thai: 'da_chot',
+                ten_ky: { [Op.notILike]: '%hệ thống%' },
+                [Op.or]: [{ created_by_name: null }, { created_by_name: { [Op.ne]: 'Hệ thống' } }],
                 tu_ngay: { [Op.lte]: targetDen },
                 den_ngay: { [Op.gte]: targetTu },
             },
@@ -722,6 +747,16 @@ router.put('/ky-tong-hop/:id', ketoanOrAdmin, async (req, res) => {
         const oldTuNgay = ky.tu_ngay;
         const oldDenNgay = ky.den_ngay;
         const dateChanged = (tu_ngay && tu_ngay !== oldTuNgay) || (den_ngay && den_ngay !== oldDenNgay);
+        if (dateChanged) {
+            const chotCheck = await checkAttendanceFinalizedForRange(targetTu, targetDen);
+            if (!chotCheck.ok) {
+                return res.status(400).json({
+                    ok: false,
+                    error: chotCheck.error_message,
+                    unfinalized_summary: chotCheck.summary_by_date,
+                });
+            }
+        }
 
         const updateFields = {
             ten_ky: ten_ky ? ten_ky.trim() : ky.ten_ky,
@@ -772,6 +807,7 @@ router.put('/ky-tong-hop/:id', ketoanOrAdmin, async (req, res) => {
             req
         );
 
+        await syncKyTrucFromKeToan();
         return res.json({ ok: true, data: ky });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
@@ -801,6 +837,7 @@ router.delete('/ky-tong-hop/:id', ketoanOrAdmin, async (req, res) => {
         await ky.destroy({ transaction: t });
 
         await t.commit();
+        await syncKyTrucFromKeToan();
         await logThietLap('XOA_KY_TONG_HOP', `Xóa kỳ tổng hợp "${ky.ten_ky}" (ID: ${ky.id}, Trạng thái: ${ky.trang_thai}) và toàn bộ dữ liệu liên quan`, req);
         return res.json({ ok: true, message: `Đã xóa thành công kỳ "${ky.ten_ky}" cùng toàn bộ dữ liệu liên quan.` });
     } catch (err) {
@@ -844,9 +881,9 @@ const sortGvByName = (list) => {
     });
 };
 
-// ── Danh sách nhân sự & mức phụ cấp cơ sở khớp Báo cáo Thống kê ───────────────
+// ── Danh sách nhân sự cơ sở (CHỈ dùng để khởi tạo danh bạ & STK; mọi số tiền lấy từ CSDL chấm công hoặc kế thừa từ kỳ trước) ──
 const BASELINE_STAFF_ALLOWANCES = [
-    { ho_ten: 'Trần Bá Lâm', cap_nhat_tt: 700000, so_tk: '0397854806' },
+    { ho_ten: 'Trần Bá Lâm', so_tk: '0397854806' },
     { ho_ten: 'Trần Nhật Tân', so_tk: '060146415418' },
     { ho_ten: 'Phan Thanh Nhật', so_tk: '0931158262' },
     { ho_ten: 'Bùi Thanh Toàn', so_tk: '050128831239' },
@@ -854,21 +891,21 @@ const BASELINE_STAFF_ALLOWANCES = [
     { ho_ten: 'Đỗ Văn Thương', so_tk: '0342184452' },
     { ho_ten: 'Đỗ Ngọc Bích Vân', so_tk: '060297153784' },
     { ho_ten: 'Đặng Thị Yến', so_tk: '060146446712' },
-    { ho_ten: 'Phạm Thị Thanh Hà', tiep_nhan_vd: 800000, so_tk: '0903832423' },
+    { ho_ten: 'Phạm Thị Thanh Hà', so_tk: '0903832423' },
     { ho_ten: 'Đào Thị Cẩm Hạnh', so_tk: '060146399773' },
-    { ho_ten: 'Trần Nhật Thiên Thanh', vs_bv: 2000000, cap_nhat_tt: 1000000, so_tk: '060310096671' },
+    { ho_ten: 'Trần Nhật Thiên Thanh', so_tk: '060310096671' },
     { ho_ten: 'Trần Thị Kim Thoại', so_tk: '0388706578' },
-    { ho_ten: 'Đinh Thị Tuyết Lan', vs_bv: 2000000, so_tk: '060253956685' },
+    { ho_ten: 'Đinh Thị Tuyết Lan', so_tk: '060253956685' },
     { ho_ten: 'Mai Thị Tường Vi', so_tk: '0935595079' },
     { ho_ten: 'Lê Thị Huyền Nhung', so_tk: '0586613647' },
     { ho_ten: 'Cao Thị Mai Huệ', so_tk: '060275595589' },
     { ho_ten: 'Bùi Phùng Đức Anh', so_tk: '060183474475' },
     { ho_ten: 'Hoàng Thanh Thủy', so_tk: '0387574502' },
-    { ho_ten: 'Trần Thị Hồng Cẩm', cap_nhat_tt: 500000, so_tk: '060325382506' },
+    { ho_ten: 'Trần Thị Hồng Cẩm', so_tk: '060325382506' },
     { ho_ten: 'Vũ Quốc Phong', so_tk: '123698898888' },
     { ho_ten: 'Huỳnh Đức Vịnh', so_tk: '0909930164' },
     { ho_ten: 'Lý Công Thành', so_tk: '060326149384' },
-    { ho_ten: 'Nguyễn Thị Nhung', vs_bv: 2000000, so_tk: '060962014341' },
+    { ho_ten: 'Nguyễn Thị Nhung', so_tk: '060962014341' },
     { ho_ten: 'Nguyễn Ngọc Cầm', so_tk: '06014646453' },
     { ho_ten: 'Mai Quỳnh Châu', so_tk: '060326378898' },
     { ho_ten: 'Huỳnh Duy Khoa', so_tk: '060818237416' },
@@ -876,14 +913,20 @@ const BASELINE_STAFF_ALLOWANCES = [
     { ho_ten: 'Hồ Quang Thịnh', so_tk: '' },
 ];
 
-// Helper query lấy công ăn & công ngủ thực tế và phụ cấp trong khoảng ngày
-async function fetchAttendanceSourceData(startDate, endDate) {
+// Helper query lấy công ăn & công ngủ thực tế từ CSDL trong khoảng ngày hợp lệ (không tính trước các ngày tương lai chưa diễn ra)
+async function fetchAttendanceSourceData(startDate, endDate, options = {}) {
     let donGiaAn = 100000;
     let donGiaNgu = 180000;
     let donGiaYTe = 70000;
     let donGiaGsBanTru = 250000;
 
-    const [cauHinh, chgNgu, dmList, allDbTeachers, phanCongAll] = await Promise.all([
+    const reportWindow = await getReportMaxAllowedDate();
+    const effectiveEnd = (options.capAtReportCutoff !== false && endDate > reportWindow.maxAllowedDate)
+        ? reportWindow.maxAllowedDate
+        : endDate;
+    const hasValidRange = Boolean(startDate && effectiveEnd && startDate <= effectiveEnd);
+
+    const [cauHinh, chgNgu, dmList, allDbTeachers, phanCongAll, yTeRecords] = await Promise.all([
         CauHinhHeThong.findOne(),
         CauHinhGia.findOne({
             where: { loai_truc: 1, ngay_ap_dung: { [Op.lte]: endDate } },
@@ -892,19 +935,28 @@ async function fetchAttendanceSourceData(startDate, endDate) {
         }),
         KeToanDanhMucKhoanChi.findAll().catch(() => []),
         GiaoVien.findAll({ attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] }),
-        PhanCongTrucGV.findAll({
-            where: {
-                ngay: { [Op.between]: [startDate, endDate] },
-                loai_truc: { [Op.in]: [0, 1] },
-                xac_nhan_truc: { [Op.ne]: false },
-            },
-            attributes: ['id', 'ngay', 'loai_truc', 'ma_gv_id', 'ma_gv_truc_thay_id', 'ten_gv_truc_thay', 'nhiem_vu'],
-            include: [
-                { association: 'giao_vien', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] },
-                { association: 'giao_vien_truc_thay', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] },
-            ],
-            order: [['ngay', 'ASC']],
-        }),
+        hasValidRange
+            ? PhanCongTrucGV.findAll({
+                where: {
+                    ngay: { [Op.between]: [startDate, effectiveEnd] },
+                    loai_truc: { [Op.in]: [0, 1] },
+                    xac_nhan_truc: { [Op.ne]: false },
+                },
+                attributes: ['id', 'ngay', 'loai_truc', 'ma_gv_id', 'ma_gv_truc_thay_id', 'ten_gv_truc_thay', 'nhiem_vu'],
+                include: [
+                    { association: 'giao_vien', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] },
+                    { association: 'giao_vien_truc_thay', attributes: ['id', 'ho_ten', 'so_tai_khoan', 'nhiem_vu'] },
+                ],
+                order: [['ngay', 'ASC']],
+            })
+            : Promise.resolve([]),
+        hasValidRange
+            ? DiemDanhYTe.findAll({
+                where: { ngay: { [Op.between]: [startDate, effectiveEnd] } },
+                order: [['ngay', 'ASC']],
+                raw: true,
+            })
+            : Promise.resolve([]),
     ]);
 
     if (cauHinh) {
@@ -931,6 +983,9 @@ async function fetchAttendanceSourceData(startDate, endDate) {
         donGiaGsBanTru = parseFloat(dmMap['gs_ban_tru'].don_gia_mac_dinh);
     }
     let donGiaThietBi = 100000;
+    if (cauHinh && cauHinh.phu_cap_truc_tbi) {
+        donGiaThietBi = parseInt(cauHinh.phu_cap_truc_tbi, 10) || 100000;
+    }
     if (dmMap['thiet_bi']?.don_gia_mac_dinh && parseFloat(dmMap['thiet_bi'].don_gia_mac_dinh) > 0) {
         donGiaThietBi = parseFloat(dmMap['thiet_bi'].don_gia_mac_dinh);
     }
@@ -954,6 +1009,10 @@ async function fetchAttendanceSourceData(startDate, endDate) {
     const soNgayBanTru = activeDatesSet.size;
     const gsBanTruStats = computeGsBanTruStats(activeDatesSet, donGiaGsBanTru);
     const { soNgayGsPhong, soNgayGsVinh } = gsBanTruStats;
+    const yTeStats = computeYTeStats(activeDatesSet, yTeRecords, donGiaYTe, null, 'y_te');
+    const thietBiStats = computeYTeStats(activeDatesSet, yTeRecords, donGiaThietBi, null, 'thiet_bi');
+    const soNgayYTe = yTeStats.totalDays;
+    const soNgayThietBi = thietBiStats.totalDays;
 
     const anByGv = {};
     const seenAn = new Set();
@@ -1107,35 +1166,31 @@ async function fetchAttendanceSourceData(startDate, endDate) {
         }
     });
 
-    // 5. Tính toán chi tiết 9 khoản chi cho từng người
+    // 5. Tính toán chi tiết các khoản từ CSDL chấm công cho từng người (các khoản nhập trực tiếp luôn lấy từ CSDL kỳ trước)
     const calculatedStaff = Object.values(personMap).map((p) => {
         const clean = p.ho_ten.trim().toLowerCase();
         const anInfo = anByGv[clean];
         const nguInfo = nguByGv[clean];
-        const base = p.baseAllowances || {};
 
-        const isMaiQuynhChau = clean.includes('mai quỳnh châu') || clean.includes('quỳnh châu') || clean === 'châu' || clean.endsWith(' châu');
-        const isPhamThiThanhHa = clean.includes('thanh hà');
-        const isHongCam = clean.includes('hồng cẩm') || clean.includes('trần thị hồng cẩm');
-        const isVuQuocPhong = clean.includes('vũ quốc phong') || clean.includes('quốc phong');
-        const isHuynhDucVinh = clean.includes('huỳnh đức vịnh') || clean.includes('đức vịnh');
-        const isBaLam = clean.includes('bá lâm');
-        const isNhatTan = clean.includes('nhật tân') || clean.includes('trần nhật tân');
-        const isThienThanh = clean.includes('thiên thanh');
+        const isMaiQuynhChau = isMaiQuynhChauName(p.ho_ten);
+        const isVuQuocPhong = isVuQuocPhongName(clean);
+        const isHuynhDucVinh = isHuynhDucVinhName(clean);
+        const isNhatTan = isTranNhatTanName(p.ho_ten);
 
         // 1. Trực phòng (nguon_truc_ngu)
         const truc_phong = (nguInfo?.so_ca_ngu || 0) * donGiaNgu;
 
-        // 2. Trực vệ sinh và bảo vệ (vs_bv)
-        const vs_bv = base.vs_bv || 0;
+        // 2 & 3 & 6. Các khoản phụ cấp nhập trực tiếp không gán cứng trong code (kế thừa từ CSDL kỳ trước)
+        const vs_bv = 0;
+        const tiep_nhan_vd = 0;
+        const cap_nhat_tt = 0;
 
-        // 3. Nhắn tin, tiếp nhận và vệ sinh vật dụng (tiep_nhan_vd)
-        const tiep_nhan_vd = base.tiep_nhan_vd || (isPhamThiThanhHa ? 800000 : 0);
-
-        // 4. Chăm sóc Y tế (y_te): Châu là Y tế (Số ngày bán trú x 70.000đ)
+        // 4. Chăm sóc Y tế (y_te): Châu là Y tế (Tính theo bảng điểm danh Y tế riêng nghiepvu_diemdanh_y_te × ĐG Y tế)
         let y_te = 0;
-        if (isMaiQuynhChau) {
-            y_te = soNgayBanTru > 0 ? soNgayBanTru * donGiaYTe : (base.y_te || 1400000);
+        let so_ngay_y_te = 0;
+        if (isMaiQuynhChau && yTeStats.hasRealData) {
+            so_ngay_y_te = yTeStats.totalDays;
+            y_te = yTeStats.totalMoney;
         }
 
         // 5. Bán trú ăn (bt_an)
@@ -1144,29 +1199,22 @@ async function fetchAttendanceSourceData(startDate, endDate) {
             bt_an = 0;
         } else if (anInfo) {
             bt_an = anInfo.tien_bt_an || 0;
-        } else {
-            bt_an = base.bt_an || 0;
         }
 
-        // 6. Cập nhật thông tin (cap_nhat_tt)
-        let cap_nhat_tt = base.cap_nhat_tt || 0;
-        if (!cap_nhat_tt) {
-            if (isHongCam) cap_nhat_tt = 500000;
-            else if (isBaLam) cap_nhat_tt = 700000;
-            else if (isThienThanh) cap_nhat_tt = 1000000;
+        // 7. Thiết bị (thiet_bi): Trần Nhật Tân là thiết bị (Tính theo CSDL điểm danh Thiết bị điện × ĐG Thiết bị)
+        let thiet_bi = 0;
+        let so_ngay_thiet_bi = 0;
+        if (isNhatTan && thietBiStats.hasRealData) {
+            so_ngay_thiet_bi = thietBiStats.totalDays;
+            thiet_bi = thietBiStats.totalMoney;
         }
-
-        // 7. Thiết bị (thiet_bi): Trần Nhật Tân là thiết bị (Số ngày bán trú x đơn giá thiết lập)
-        const thiet_bi = isNhatTan ? (soNgayBanTru > 0 ? soNgayBanTru * donGiaThietBi : (base.thiet_bi || 1600000)) : 0;
 
         // 8. Giám sát ăn (gs_an)
         let gs_an = 0;
         if (isMaiQuynhChau) {
-            gs_an = (anInfo && anInfo.tien_gs_an) ? anInfo.tien_gs_an : (soNgayBanTru > 0 ? soNgayBanTru * donGiaGsAn : (base.gs_an || 1600000));
+            gs_an = (anInfo && anInfo.tien_gs_an) ? anInfo.tien_gs_an : (soNgayBanTru > 0 ? soNgayBanTru * donGiaGsAn : 0);
         } else if (anInfo && anInfo.tien_gs_an > 0) {
             gs_an = anInfo.tien_gs_an;
-        } else {
-            gs_an = base.gs_an || 0;
         }
 
         // 9. Giám sát bán trú (gs_ban_tru):
@@ -1180,8 +1228,6 @@ async function fetchAttendanceSourceData(startDate, endDate) {
         } else if (isHuynhDucVinh) {
             so_ngay_gs_ban_tru = soNgayGsVinh;
             gs_ban_tru = soNgayGsVinh * donGiaGsBanTru;
-        } else {
-            gs_ban_tru = base.gs_ban_tru || 0;
         }
 
         return {
@@ -1204,6 +1250,8 @@ async function fetchAttendanceSourceData(startDate, endDate) {
                 so_ca_an: anInfo?.so_ca_bt_an || 0,
                 so_ca_gs_an: anInfo?.so_ca_gs_an || (isMaiQuynhChau ? soNgayBanTru : 0),
                 so_ngay_ban_tru: soNgayBanTru,
+                so_ngay_y_te,
+                so_ngay_thiet_bi,
                 so_ngay_gs_ban_tru,
             },
         };
@@ -1221,9 +1269,13 @@ async function fetchAttendanceSourceData(startDate, endDate) {
         donGiaThietBi,
         donGiaGsAn,
         soNgayBanTru,
+        soNgayYTe,
+        soNgayThietBi,
         soNgayGsPhong,
         soNgayGsVinh,
         gsBanTruStats,
+        yTeStats,
+        thietBiStats,
     };
 }
 
@@ -1237,11 +1289,13 @@ function computeCategorySourceValues(maKhoanChi, cleanName, person, cat, rates) 
         donGiaThietBi,
         donGiaGsAn,
         soNgayBanTru,
+        soNgayYTe,
+        soNgayThietBi,
         soNgayGsPhong,
         soNgayGsVinh,
     } = rates;
-    const isMaiQuynhChau = cleanName.includes('mai quỳnh châu') || cleanName.includes('quỳnh châu') || cleanName === 'châu' || cleanName.endsWith(' châu');
-    const isNhatTan = cleanName.includes('nhật tân') || cleanName.includes('trần nhật tân');
+    const isMaiQuynhChau = isMaiQuynhChauName(cleanName);
+    const isNhatTan = isTranNhatTanName(cleanName);
 
     let soNgay = 0;
     let donGia = parseFloat(cat?.don_gia_mac_dinh) || 0;
@@ -1266,14 +1320,12 @@ function computeCategorySourceValues(maKhoanChi, cleanName, person, cat, rates) 
         if (tienNguon === 0 && soNgay > 0) tienNguon = soNgay * donGia;
     } else if (maKhoanChi === 'thiet_bi') {
         donGia = donGiaThietBi || donGia || 100000;
-        soNgay = isNhatTan ? (soNgayBanTru > 0 ? soNgayBanTru : 0) : 0;
-        tienNguon = person?.amounts?.thiet_bi || (soNgay * donGia);
-        if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
+        soNgay = isNhatTan ? (person?.counts?.so_ngay_thiet_bi ?? soNgayThietBi ?? 0) : 0;
+        tienNguon = isNhatTan ? (person?.amounts?.thiet_bi ?? (soNgay * donGia)) : 0;
     } else if (maKhoanChi === 'y_te') {
         donGia = donGiaYTe || donGia || 70000;
-        soNgay = isMaiQuynhChau ? (soNgayBanTru > 0 ? soNgayBanTru : 0) : 0;
-        tienNguon = person?.amounts?.y_te || (soNgay * donGia);
-        if (tienNguon > 0 && soNgay === 0 && donGia > 0) soNgay = Math.round(tienNguon / donGia);
+        soNgay = isMaiQuynhChau ? (person?.counts?.so_ngay_y_te ?? soNgayYTe ?? 0) : 0;
+        tienNguon = isMaiQuynhChau ? (person?.amounts?.y_te ?? (soNgay * donGia)) : 0;
     } else if (maKhoanChi === 'gs_ban_tru') {
         donGia = donGiaGsBanTru || donGia || 250000;
         if (isHuynhDucVinhName(cleanName)) {
@@ -1296,6 +1348,22 @@ function computeCategorySourceValues(maKhoanChi, cleanName, person, cat, rates) 
     return { soNgay, donGia, tienNguon, tienNhap, tanSuat };
 }
 
+function buildPriorKyWhere(ky) {
+    return {
+        id: { [Op.ne]: ky.id },
+        [Op.or]: [
+            { den_ngay: { [Op.lte]: ky.tu_ngay } },
+            { id: { [Op.lt]: ky.id } },
+        ],
+    };
+}
+
+async function hasPriorKeToanKy(ky) {
+    if (!ky) return false;
+    const count = await KeToanKyTongHop.count({ where: buildPriorKyWhere(ky) });
+    return count > 0;
+}
+
 // Tự động căn cứ vào CSDL và cập nhật toàn bộ công trực, phụ cấp cho kỳ nháp
 async function ensureKyDataFromDb(ky) {
     if (!ky || ky.trang_thai === 'da_chot') return;
@@ -1309,13 +1377,7 @@ async function ensureKyDataFromDb(ky) {
         fetchAttendanceSourceData(ky.tu_ngay, ky.den_ngay),
         KeToanDanhMucKhoanChi.findAll({ where: { kich_hoat: true } }),
         KeToanKyTongHop.findOne({
-            where: {
-                id: { [Op.ne]: ky.id },
-                [Op.or]: [
-                    { den_ngay: { [Op.lte]: ky.tu_ngay } },
-                    { id: { [Op.lt]: ky.id } },
-                ],
-            },
+            where: buildPriorKyWhere(ky),
             order: [['den_ngay', 'DESC'], ['id', 'DESC']],
             include: [
                 {
@@ -1330,6 +1392,7 @@ async function ensureKyDataFromDb(ky) {
             include: [{ model: KeToanChiTietKhoanChi, as: 'chi_tiet_khoan_chi' }],
         }),
     ]);
+    const hasPriorKy = Boolean(priorKy);
 
     const { sortedStaff } = sourceData;
     const catMap = {};
@@ -1338,9 +1401,11 @@ async function ensureKyDataFromDb(ky) {
     });
 
     const prevKyDetailsByPerson = {};
+    const prevNnByPerson = {};
     if (priorKy && priorKy.danh_sach_nguoi_nhan) {
         priorKy.danh_sach_nguoi_nhan.forEach((pnn) => {
             const cName = pnn.ho_ten.trim().toLowerCase();
+            prevNnByPerson[cName] = pnn;
             if (!prevKyDetailsByPerson[cName]) {
                 prevKyDetailsByPerson[cName] = {};
             }
@@ -1351,6 +1416,34 @@ async function ensureKyDataFromDb(ky) {
             });
         });
     }
+
+    // Bổ sung đầy đủ nhân sự từ kỳ trước (kể cả nhân sự thêm tay ngoài danh bạ) & kế thừa STK mới nhất từ kỳ trước
+    const mergedStaffMap = new Map();
+    sortedStaff.forEach((p) => {
+        const clean = p.ho_ten.trim().toLowerCase();
+        const pnn = prevNnByPerson[clean];
+        mergedStaffMap.set(clean, {
+            ...p,
+            nhan_su_id: p.nhan_su_id || pnn?.nhan_su_id || null,
+            so_tai_khoan: (pnn?.so_tai_khoan && String(pnn.so_tai_khoan).trim())
+                ? String(pnn.so_tai_khoan).trim()
+                : (p.so_tai_khoan || ''),
+            ma_dinh_danh: pnn?.ma_dinh_danh || null,
+        });
+    });
+    Object.entries(prevNnByPerson).forEach(([clean, pnn]) => {
+        if (!mergedStaffMap.has(clean)) {
+            mergedStaffMap.set(clean, {
+                ho_ten: pnn.ho_ten.trim(),
+                so_tai_khoan: pnn.so_tai_khoan ? String(pnn.so_tai_khoan).trim() : '',
+                nhan_su_id: pnn.nhan_su_id || null,
+                ma_dinh_danh: pnn.ma_dinh_danh || null,
+                amounts: {},
+                counts: {},
+            });
+        }
+    });
+    const finalStaffList = sortGvByName(Array.from(mergedStaffMap.values()));
 
     const nnByName = {};
     const ctMapByNnAndCol = new Map();
@@ -1364,8 +1457,8 @@ async function ensureKyDataFromDb(ky) {
     const toCreateCts = [];
     let anyChanged = false;
 
-    for (let idx = 0; idx < sortedStaff.length; idx++) {
-        const person = sortedStaff[idx];
+    for (let idx = 0; idx < finalStaffList.length; idx++) {
+        const person = finalStaffList[idx];
         const clean = person.ho_ten.trim().toLowerCase();
         let nn = nnByName[clean];
 
@@ -1374,7 +1467,7 @@ async function ensureKyDataFromDb(ky) {
                 ky_id: ky.id,
                 stt: idx + 1,
                 nhan_su_id: person.nhan_su_id,
-                ma_dinh_danh: person.nhan_su_id ? `GV${person.nhan_su_id}` : `EXT_${Date.now()}_${idx}`,
+                ma_dinh_danh: person.ma_dinh_danh || (person.nhan_su_id ? `GV${person.nhan_su_id}` : `EXT_${Date.now()}_${idx}`),
                 ho_ten: person.ho_ten.trim(),
                 so_tai_khoan: person.so_tai_khoan ? String(person.so_tai_khoan).trim() : '',
                 tong_tien: 0,
@@ -1401,6 +1494,12 @@ async function ensureKyDataFromDb(ky) {
         for (const maKhoanChi of Object.keys(catMap)) {
             const cat = catMap[maKhoanChi];
             let ct = ctMapByNnAndCol.get(`${nn.id}_${maKhoanChi}`);
+            const isDirectCol = isDirectCategory(cat);
+
+            // Với kỳ gốc đầu tiên (!hasPriorKy): bảo toàn nguyên vẹn mọi khoản nhập trực tiếp đang có trong CSDL
+            if (!hasPriorKy && isDirectCol && ct && parseFloat(ct.thanh_tien) > 0) {
+                continue;
+            }
 
             const sourceVals = computeCategorySourceValues(
                 maKhoanChi,
@@ -1409,9 +1508,10 @@ async function ensureKyDataFromDb(ky) {
                 cat,
                 sourceData
             );
-            const { soNgay, donGia } = sourceVals;
+            const soNgay = isDirectCol ? 0 : sourceVals.soNgay;
+            const donGia = isDirectCol ? 0 : sourceVals.donGia;
             const prevCt = prevKyDetailsByPerson[clean]?.[maKhoanChi];
-            const directRes = resolveDirectInheritance(cat, prevCt, sourceVals);
+            const directRes = resolveDirectInheritance(cat, prevCt, sourceVals, { hasPriorKy });
             const tienNguon = directRes.tienNguon;
             const tienNhap = directRes.tienNhap;
             const tanSuat = directRes.tanSuat;
@@ -1419,9 +1519,10 @@ async function ensureKyDataFromDb(ky) {
             const targetDuocChon = directRes.duocChon !== false;
             const targetNguonCapNhat = directRes.nguonCapNhat;
 
-            // Nếu ô đã được sửa thủ công trong kỳ này: vẫn giữ nguyên giá trị sửa tay, chỉ cập nhật tiền nguồn CSDL để đối chiếu
-            if (ct && (ct.nguon_cap_nhat === 'manual' || parseFloat(ct.tien_dieu_chinh) !== 0)) {
-                if (parseFloat(ct.tien_nguon) !== tienNguon) {
+            // Nếu ô đã được sửa thủ công trong kỳ này: vẫn giữ nguyên giá trị sửa tay (trừ 5 cột CSDL bắt buộc đồng bộ nếu chưa chỉnh tay trên điều chỉnh), chỉ cập nhật tiền nguồn CSDL để đối chiếu
+            const isStrictAutoCsdlCol = ['truc_phong', 'bt_an', 'gs_an', 'y_te', 'thiet_bi'].includes(maKhoanChi);
+            if (ct && (parseFloat(ct.tien_dieu_chinh) !== 0 || (!isStrictAutoCsdlCol && ct.nguon_cap_nhat === 'manual'))) {
+                if (!isDirectCol && parseFloat(ct.tien_nguon) !== tienNguon) {
                     await ct.update({ tien_nguon: tienNguon });
                 }
                 continue;
@@ -1432,6 +1533,11 @@ async function ensureKyDataFromDb(ky) {
                 : (tienNhap > 0 ? tienNhap : tienNguon);
 
             if (ct) {
+                if (thanhTien === 0 && soNgay === 0 && parseFloat(ct.tien_dieu_chinh) === 0) {
+                    await ct.destroy();
+                    anyChanged = true;
+                    continue;
+                }
                 const needGhiChuSync = Boolean(inheritedGhiChu && !ct.ghi_chu);
                 const curDuocChon = ct.duoc_chon !== false;
                 if (
@@ -1442,6 +1548,7 @@ async function ensureKyDataFromDb(ky) {
                     parseFloat(ct.thanh_tien) !== thanhTien ||
                     ct.tan_suat !== tanSuat ||
                     curDuocChon !== targetDuocChon ||
+                    ct.nguon_cap_nhat !== targetNguonCapNhat ||
                     needGhiChuSync
                 ) {
                     const updateData = {
@@ -1521,7 +1628,10 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
             donGiaNgu,
             donGiaYTe,
             donGiaGsBanTru,
+            donGiaThietBi,
             soNgayBanTru,
+            soNgayYTe,
+            soNgayThietBi,
             soNgayGsPhong,
             soNgayGsVinh,
         } = await fetchAttendanceSourceData(startDate, endDate);
@@ -1552,7 +1662,7 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
 
             Object.keys(person.amounts).forEach((maKhoanChi) => {
                 const cat = catMap[maKhoanChi];
-                if (!cat) return;
+                if (!cat || isDirectCategory(cat)) return;
 
                 const newAmount = person.amounts[maKhoanChi] || 0;
                 const existingCt = existingNn?.chi_tiet_khoan_chi?.find((c) => c.ma_khoan_chi === maKhoanChi);
@@ -1635,24 +1745,15 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
                 }
 
                 // Cập nhật từng khoản chi cho người nhận
-                const isMaiQuynhChau = clean.includes('mai quỳnh châu') || clean.includes('quỳnh châu') || clean === 'châu' || clean.endsWith(' châu');
-                const isNhatTan = clean.includes('nhật tân') || clean.includes('trần nhật tân');
+                const isMaiQuynhChau = isMaiQuynhChauName(clean);
+                const isNhatTan = isTranNhatTanName(clean);
 
                 for (const maKhoanChi of Object.keys(person.amounts)) {
                     const cat = catMap[maKhoanChi];
-                    if (!cat) continue;
+                    if (!cat || isDirectCategory(cat)) continue;
 
                     const newTienNguon = person.amounts[maKhoanChi] || 0;
                     let ct = ctMapByNnAndCol.get(`${nn.id}_${maKhoanChi}`);
-
-                    // Không ghi đè các khoản phụ cấp nhập trực tiếp đã chỉnh tay hoặc kế thừa từ kỳ trước
-                    if (
-                        (cat.loai_tinh === 'truc_tiep' || cat.loai_tinh === 'nhap_truc_tiep') &&
-                        ct &&
-                        (ct.nguon_cap_nhat === 'manual' || ct.nguon_cap_nhat === 'ke_thua_dinh_ky' || ct.nguon_cap_nhat === 'ke_thua_mot_lan')
-                    ) {
-                        continue;
-                    }
 
                     let newSoNgay = ct ? Math.round(parseFloat(ct.so_ngay) || 0) : 0;
                     if (maKhoanChi === 'truc_phong') {
@@ -1662,9 +1763,9 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
                     } else if (maKhoanChi === 'gs_an') {
                         newSoNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : (person.counts.so_ca_gs_an || 0);
                     } else if (maKhoanChi === 'thiet_bi') {
-                        newSoNgay = isNhatTan ? (soNgayBanTru || 0) : 0;
+                        newSoNgay = isNhatTan ? (person.counts.so_ngay_thiet_bi ?? soNgayThietBi ?? 0) : 0;
                     } else if (maKhoanChi === 'y_te') {
-                        newSoNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : 0;
+                        newSoNgay = isMaiQuynhChau ? (person.counts.so_ngay_y_te ?? soNgayYTe ?? 0) : 0;
                     } else if (maKhoanChi === 'gs_ban_tru') {
                         if (isHuynhDucVinhName(clean)) {
                             newSoNgay = soNgayGsVinh;
@@ -1682,15 +1783,15 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
                             so_ngay: newSoNgay,
                             nguon_cap_nhat: 'dong_bo_bao_cao',
                         };
-                        if (maKhoanChi === 'gs_ban_tru') {
-                            updatePayload.don_gia = donGiaGsBanTru;
+                        if (maKhoanChi === 'gs_ban_tru' || maKhoanChi === 'y_te' || maKhoanChi === 'thiet_bi') {
+                            updatePayload.don_gia = maKhoanChi === 'y_te' ? donGiaYTe : (maKhoanChi === 'thiet_bi' ? donGiaThietBi : donGiaGsBanTru);
                             updatePayload.tien_nhap = 0;
                         }
                         if (
                             parseFloat(ct.tien_nguon) !== newTienNguon ||
                             parseFloat(ct.thanh_tien) !== newThanhTien ||
                             Math.round(parseFloat(ct.so_ngay) || 0) !== newSoNgay ||
-                            (maKhoanChi === 'gs_ban_tru' && (parseFloat(ct.tien_nhap) !== 0 || ct.nguon_cap_nhat === 'manual'))
+                            ((maKhoanChi === 'gs_ban_tru' || maKhoanChi === 'y_te' || maKhoanChi === 'thiet_bi') && (parseFloat(ct.tien_nhap) !== 0 || ct.nguon_cap_nhat === 'manual'))
                         ) {
                             await ct.update(updatePayload, { transaction: t });
                         }
@@ -1951,8 +2052,8 @@ const handleUpdateChiTietKhoan = async (req, res) => {
         const isHuynhDucVinh = isHuynhDucVinhName(cleanName);
         const isGsBanTruAssignee = isVuQuocPhong || isHuynhDucVinh;
 
-        // 3 cột khóa bảo vệ từ CSDL chấm công thực tế (Super Admin có toàn quyền can thiệp khi có sai sót)
-        const STRICT_LOCKED_CATEGORIES = ['truc_phong', 'bt_an', 'gs_an'];
+        // 5 cột khóa bảo vệ từ CSDL chấm công thực tế (Super Admin có toàn quyền can thiệp khi có sai sót)
+        const STRICT_LOCKED_CATEGORIES = ['truc_phong', 'bt_an', 'gs_an', 'y_te', 'thiet_bi'];
         if (STRICT_LOCKED_CATEGORIES.includes(targetMaKhoanChi) && !isSuperAdmin) {
             await t.rollback();
             let errorMsg = `Khoản chi "${dm?.ten_khoan_chi || targetMaKhoanChi}" được bảo vệ cố định từ CSDL chấm công thực tế, chỉ Quản trị viên cấp cao mới có quyền can thiệp.`;
@@ -1962,6 +2063,10 @@ const handleUpdateChiTietKhoan = async (req, res) => {
                 errorMsg = 'Khoản "Bán trú ăn (KT 100k)" được tự động đồng bộ từ CSDL chấm công ăn thực tế, chỉ Quản trị viên cấp cao mới có thể chỉnh sửa.';
             } else if (targetMaKhoanChi === 'gs_an') {
                 errorMsg = 'Khoản "Giám sát ăn (ĐG 100k)" được tự động đồng bộ từ CSDL chấm công giám sát thực tế, chỉ Quản trị viên cấp cao mới có thể chỉnh sửa.';
+            } else if (targetMaKhoanChi === 'y_te') {
+                errorMsg = 'Khoản "Y tế (ĐG 70k)" được tự động đồng bộ từ CSDL Điểm danh Y tế thực tế (Cô Mai Quỳnh Châu), chỉ Quản trị viên cấp cao mới có thể chỉnh sửa.';
+            } else if (targetMaKhoanChi === 'thiet_bi') {
+                errorMsg = 'Khoản "Trực thiết bị (ĐG 100k)" được tự động đồng bộ từ CSDL Điểm danh Thiết bị điện thực tế (Thầy Trần Nhật Tân), chỉ Quản trị viên cấp cao mới có thể chỉnh sửa.';
             }
             return res.status(400).json({ ok: false, error: errorMsg });
         }
@@ -2005,17 +2110,23 @@ const handleUpdateChiTietKhoan = async (req, res) => {
 
         // Nếu người dùng chọn "Lấy tự động theo ngày": khôi phục hoàn toàn số ngày & thành tiền từ CSDL
         if (resetAuto) {
-            const sourceData = await fetchAttendanceSourceData(ky.tu_ngay, ky.den_ngay);
+            const [sourceData, hasPriorKy] = await Promise.all([
+                fetchAttendanceSourceData(ky.tu_ngay, ky.den_ngay),
+                hasPriorKeToanKy(ky),
+            ]);
             const matchedPerson = sourceData.sortedStaff.find(
                 (p) => p.ho_ten.trim().toLowerCase() === cleanName
             );
-            const autoVals = computeCategorySourceValues(
+            const rawAutoVals = computeCategorySourceValues(
                 targetMaKhoanChi,
                 cleanName,
                 matchedPerson,
                 dm,
                 sourceData
             );
+            const autoVals = (isDirectCategory(dm) && hasPriorKy)
+                ? { ...rawAutoVals, soNgay: 0, tienNguon: 0, tienNhap: 0 }
+                : rawAutoVals;
             const autoThanhTien = autoVals.tienNhap > 0 ? autoVals.tienNhap : autoVals.tienNguon;
             if (ct) {
                 await ct.update(
@@ -2041,20 +2152,35 @@ const handleUpdateChiTietKhoan = async (req, res) => {
             return res.json({ ok: true, data: ct });
         }
 
+        const finalThanhTien = Math.max(0, thanhTien);
+        const cleanNote = ghi_chu !== undefined ? String(ghi_chu || '').trim() : (ct?.ghi_chu || '');
+        const isDirectEdit = isDirectCategory(dm || { loai_tinh: loaiTinh });
+
+        // Khi người dùng xóa về 0đ trên cột nhập trực tiếp (không điều chỉnh, không ghi chú): xóa dòng rác 0đ để CSDL luôn sạch
+        if (isDirectEdit && finalThanhTien === 0 && effectiveDieuChinh === 0 && !cleanNote) {
+            if (ct) {
+                await ct.destroy({ transaction: t });
+            }
+            await recalculateKyTotals(ky.id, t, nn.id);
+            await t.commit();
+            return res.json({ ok: true, data: null });
+        }
+
         if (ct) {
             await ct.update(
                 {
                     loai_tinh: loaiTinh,
                     tan_suat: tan_suat !== undefined ? tan_suat : (ct.tan_suat || dm?.tan_suat || 'dinh_ky'),
-                    so_ngay: effectiveSoNgay,
-                    don_gia: effectiveDonGia,
+                    so_ngay: isDirectEdit ? 0 : effectiveSoNgay,
+                    don_gia: isDirectEdit ? 0 : effectiveDonGia,
+                    tien_nguon: isDirectEdit ? 0 : effectiveTienNguon,
                     tien_nhap: (loaiTinh === 'so_ngay_don_gia' || loaiTinh === 'ngay_don_gia') ? 0 : effectiveTienNhap,
                     tien_dieu_chinh: effectiveDieuChinh,
                     ly_do_dieu_chinh: ly_do_dieu_chinh !== undefined ? ly_do_dieu_chinh : ct.ly_do_dieu_chinh,
-                    thanh_tien: Math.max(0, thanhTien),
+                    thanh_tien: finalThanhTien,
                     nguon_cap_nhat: 'manual',
                     duoc_chon: reqDuocChon,
-                    ghi_chu: ghi_chu !== undefined ? ghi_chu : ct.ghi_chu,
+                    ghi_chu: cleanNote,
                 },
                 { transaction: t }
             );
@@ -2067,8 +2193,8 @@ const handleUpdateChiTietKhoan = async (req, res) => {
                     ma_khoan_chi: targetMaKhoanChi,
                     loai_tinh: loaiTinh,
                     tan_suat: tan_suat || dm?.tan_suat || 'dinh_ky',
-                    so_ngay: effectiveSoNgay,
-                    don_gia: effectiveDonGia,
+                    so_ngay: isDirectEdit ? 0 : effectiveSoNgay,
+                    don_gia: isDirectEdit ? 0 : effectiveDonGia,
                     tien_nguon: 0,
                     tien_nhap: effectiveTienNhap,
                     tien_dieu_chinh: effectiveDieuChinh,
@@ -2367,20 +2493,27 @@ router.get('/ky-tong-hop/:id/preview-chot', ketoanViewOrAdmin, async (req, res) 
             });
         }
 
-        const { sortedStaff } = await fetchAttendanceSourceData(tuNgay, denNgay);
-        const dmList = await KeToanDanhMucKhoanChi.findAll({ where: { kich_hoat: true }, order: [['thu_tu_hien_thi', 'ASC']] });
-
-        // Đọc các khoản chi tiết đã lưu trong CSDL của kỳ (như manual override, khoản 1 lần, điều chỉnh) để số tiền khớp 100%
-        const existingNguoiNhans = await KeToanNguoiNhan.findAll({
-            where: { ky_id: ky.id },
-            include: [{ model: KeToanChiTietKhoanChi, as: 'chi_tiet_khoan_chi' }],
-        });
+        const [
+            { sortedStaff },
+            dmList,
+            existingNguoiNhans,
+            hasPriorKy,
+        ] = await Promise.all([
+            fetchAttendanceSourceData(tuNgay, denNgay),
+            KeToanDanhMucKhoanChi.findAll({ where: { kich_hoat: true }, order: [['thu_tu_hien_thi', 'ASC']] }),
+            KeToanNguoiNhan.findAll({
+                where: { ky_id: ky.id },
+                include: [{ model: KeToanChiTietKhoanChi, as: 'chi_tiet_khoan_chi' }],
+            }),
+            hasPriorKeToanKy(ky),
+        ]);
+        const hasInitializedRows = existingNguoiNhans.length > 0;
         const nnByName = {};
         existingNguoiNhans.forEach((nn) => {
             nnByName[nn.ho_ten.trim().toLowerCase()] = nn;
         });
 
-        const STRICT_LOCKED_COLS = ['truc_phong', 'bt_an', 'gs_an'];
+        const STRICT_LOCKED_COLS = ['truc_phong', 'bt_an', 'gs_an', 'y_te', 'thiet_bi'];
 
         let tongTien = 0;
         sortedStaff.forEach((p) => {
@@ -2392,10 +2525,12 @@ router.get('/ky-tong-hop/:id/preview-chot', ketoanViewOrAdmin, async (req, res) 
                 const isStrictLocked = STRICT_LOCKED_COLS.includes(col.ma_khoan_chi);
                 const existingCt = existingNn?.chi_tiet_khoan_chi?.find((c) => c.ma_khoan_chi === col.ma_khoan_chi);
 
-                if (!isStrictLocked && existingCt) {
+                if (isDirectCategory(col) && !existingCt && (hasPriorKy || hasInitializedRows)) {
+                    amt = 0;
+                } else if (!isStrictLocked && existingCt) {
                     const tienDieuChinh = parseFloat(existingCt.tien_dieu_chinh) || 0;
-                    const isGsBanTruCol = col.ma_khoan_chi === 'gs_ban_tru';
-                    const shouldPreserveExisting = isGsBanTruCol
+                    const isAutoDayCol = col.ma_khoan_chi === 'gs_ban_tru' || col.ma_khoan_chi === 'y_te';
+                    const shouldPreserveExisting = isAutoDayCol
                         ? (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0)
                         : (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0 || (existingCt.thanh_tien !== null && existingCt.thanh_tien !== undefined));
                     if (shouldPreserveExisting) {
@@ -2493,7 +2628,16 @@ const handleChotKy = async (req, res) => {
         }));
 
         // 2. Tính toán và lưu snapshot dữ liệu người nhận và chi tiết khoản chi vào CSDL
-        const { sortedStaff, soNgayBanTru, soNgayGsPhong, soNgayGsVinh } = await fetchAttendanceSourceData(tuNgayChot, denNgayChot);
+        const [
+            { sortedStaff, soNgayBanTru, soNgayYTe, soNgayThietBi, soNgayGsPhong, soNgayGsVinh },
+            hasPriorKy,
+            existingNnCount,
+        ] = await Promise.all([
+            fetchAttendanceSourceData(tuNgayChot, denNgayChot),
+            hasPriorKeToanKy(ky),
+            KeToanNguoiNhan.count({ where: { ky_id: ky.id } }),
+        ]);
+        const hasInitializedRows = existingNnCount > 0;
         let totalAll = 0;
 
         for (let idx = 0; idx < sortedStaff.length; idx++) {
@@ -2514,12 +2658,12 @@ const handleChotKy = async (req, res) => {
             });
 
             const cleanName = p.ho_ten.trim().toLowerCase();
-            const isMaiQuynhChau = cleanName.includes('mai quỳnh châu') || cleanName.includes('quỳnh châu') || cleanName === 'châu' || cleanName.endsWith(' châu');
-            const isNhatTan = cleanName.includes('nhật tân') || cleanName.includes('trần nhật tân');
+            const isMaiQuynhChau = isMaiQuynhChauName(cleanName);
+            const isNhatTan = isTranNhatTanName(cleanName);
 
             let rowTotal = 0;
             for (const col of dmList) {
-                const isStrictLocked = ['truc_phong', 'bt_an', 'gs_an'].includes(col.ma_khoan_chi);
+                const isStrictLocked = ['truc_phong', 'bt_an', 'gs_an', 'y_te', 'thiet_bi'].includes(col.ma_khoan_chi);
 
                 let amt = p.amounts[col.ma_khoan_chi] || 0;
                 let soNgay = 0;
@@ -2530,9 +2674,9 @@ const handleChotKy = async (req, res) => {
                 } else if (col.ma_khoan_chi === 'gs_an') {
                     soNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : (p.counts.so_ca_gs_an || 0);
                 } else if (col.ma_khoan_chi === 'thiet_bi') {
-                    soNgay = isNhatTan ? (soNgayBanTru || 0) : 0;
+                    soNgay = isNhatTan ? (p.counts.so_ngay_thiet_bi ?? soNgayThietBi ?? 0) : 0;
                 } else if (col.ma_khoan_chi === 'y_te') {
-                    soNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : 0;
+                    soNgay = isMaiQuynhChau ? (p.counts.so_ngay_y_te ?? soNgayYTe ?? 0) : 0;
                 } else if (col.ma_khoan_chi === 'gs_ban_tru') {
                     soNgay = isHuynhDucVinhName(cleanName)
                         ? soNgayGsVinh
@@ -2547,15 +2691,19 @@ const handleChotKy = async (req, res) => {
                 const existingCt = await KeToanChiTietKhoanChi.findOne({
                     where: { nguoi_nhan_id: nn.id, ma_khoan_chi: col.ma_khoan_chi },
                 });
+                let sourceAmtForCol = p.amounts[col.ma_khoan_chi] || 0;
 
-                if (!isStrictLocked && existingCt) {
+                if (isDirectCategory(col) && !existingCt && (hasPriorKy || hasInitializedRows)) {
+                    amt = 0;
+                    sourceAmtForCol = 0;
+                } else if (!isStrictLocked && existingCt) {
                     tienNhap = parseFloat(existingCt.tien_nhap) || 0;
                     tienDieuChinh = parseFloat(existingCt.tien_dieu_chinh) || 0;
                     lyDoDieuChinh = existingCt.ly_do_dieu_chinh || '';
                     tanSuat = existingCt.tan_suat || tanSuat;
 
-                    const isGsBanTruCol = col.ma_khoan_chi === 'gs_ban_tru';
-                    const shouldPreserveExisting = isGsBanTruCol
+                    const isAutoDayCol = col.ma_khoan_chi === 'gs_ban_tru' || col.ma_khoan_chi === 'y_te' || col.ma_khoan_chi === 'thiet_bi';
+                    const shouldPreserveExisting = isAutoDayCol
                         ? (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0)
                         : (existingCt.nguon_cap_nhat === 'manual' || tienDieuChinh !== 0 || (existingCt.thanh_tien !== null && existingCt.thanh_tien !== undefined));
 
@@ -2574,7 +2722,7 @@ const handleChotKy = async (req, res) => {
                     await existingCt.update({
                         so_ngay: soNgay,
                         don_gia: donGia,
-                        tien_nguon: p.amounts[col.ma_khoan_chi] || 0,
+                        tien_nguon: sourceAmtForCol,
                         tien_nhap: tienNhap,
                         tien_dieu_chinh: tienDieuChinh,
                         ly_do_dieu_chinh: lyDoDieuChinh,
@@ -2593,7 +2741,7 @@ const handleChotKy = async (req, res) => {
                         loai_tinh: col.loai_tinh,
                         so_ngay: soNgay,
                         don_gia: donGia,
-                        tien_nguon: p.amounts[col.ma_khoan_chi] || 0,
+                        tien_nguon: sourceAmtForCol,
                         tien_nhap: tienNhap,
                         tien_dieu_chinh: tienDieuChinh,
                         ly_do_dieu_chinh: lyDoDieuChinh,
@@ -2745,6 +2893,7 @@ const handleMoLaiKy = async (req, res) => {
             console.warn('Lỗi đồng bộ KyTrucGV khi mở lại kỳ:', syncErr.message);
         }
 
+        await syncKyTrucFromKeToan();
         await logThietLap('MO_LAI_KY', `Super Admin mở lại kỳ tổng hợp "${ky.ten_ky}" (ID: ${ky.id})`, req);
         return res.json({
             ok: true,
@@ -2932,6 +3081,15 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
         }));
 
         if (ky.trang_thai !== 'da_chot') {
+            const chotCheck = await checkAttendanceFinalizedForRange(ky.tu_ngay, ky.den_ngay);
+            if (!chotCheck.ok) {
+                return res.status(400).json({
+                    ok: false,
+                    error: chotCheck.error_message,
+                    max_allowed_date: chotCheck.max_allowed_date,
+                    unfinalized_summary: chotCheck.summary_by_date,
+                });
+            }
             await ensureKyDataFromDb(ky);
         }
         const nguoiNhans = await KeToanNguoiNhan.findAll({
@@ -3246,5 +3404,11 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
         return res.status(500).json({ ok: false, error: err.message });
     }
 });
+
+router._internal = {
+    ensureKyDataFromDb,
+    hasPriorKeToanKy,
+    buildPriorKyWhere,
+};
 
 module.exports = router;

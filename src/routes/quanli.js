@@ -13,7 +13,6 @@ const {
 } = require('../models');
 const { loginRequired, attachUser, roleRequired } = require('../middleware/auth');
 const { invalidateStaticCaches } = require('../utils/appCache');
-const { checkAttendanceFinalizedForRange } = require('../utils/attendanceCheck');
 
 router.use(attachUser);
 const uploadCSV = multer({
@@ -1423,17 +1422,9 @@ router.get('/api/cauhinh/dot-thanh-toan/', loginRequired, async (req, res) => {
 /** POST /api/cauhinh/dot-thanh-toan/save */
 router.post('/api/cauhinh/dot-thanh-toan/save', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan'), async (req, res) => {
   try {
-    const { id, dot, label, tu_ngay, den_ngay, nam_hoc, ghi_chu, is_khoa } = req.body;
+    const { id, dot, label, tu_ngay, den_ngay, nam_hoc, ghi_chu } = req.body;
     if (!dot || !tu_ngay || !den_ngay) {
       return res.status(400).json({ ok: false, error: 'Thiếu thông tin số đợt, ngày bắt đầu hoặc ngày kết thúc' });
-    }
-
-    const nextKhoa = is_khoa === true || is_khoa === 1;
-    if (nextKhoa) {
-      const chotCheck = await checkAttendanceFinalizedForRange(tu_ngay, den_ngay, { expandRelatedMonth: true });
-      if (!chotCheck.ok) {
-        return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
-      }
     }
 
     const payload = {
@@ -1443,7 +1434,6 @@ router.post('/api/cauhinh/dot-thanh-toan/save', loginRequired, roleRequired('adm
       den_ngay,
       nam_hoc: nam_hoc || '2026-2027',
       ghi_chu: ghi_chu || null,
-      is_khoa: nextKhoa,
     };
 
     let record;
@@ -1460,37 +1450,12 @@ router.post('/api/cauhinh/dot-thanh-toan/save', loginRequired, roleRequired('adm
   }
 });
 
-/** POST /api/cauhinh/dot-thanh-toan/:id/khoa - Khóa hoặc Mở khóa sổ đợt thanh toán */
-router.post('/api/cauhinh/dot-thanh-toan/:id/khoa', loginRequired, roleRequired('admin', 'quan_ly', 'ke_toan'), async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { is_khoa } = req.body;
-    const dot = await CauHinhDotThanhToan.findByPk(id);
-    if (!dot) return res.status(404).json({ ok: false, error: 'Không tìm thấy đợt thanh toán' });
-
-    const nextKhoa = is_khoa !== undefined ? Boolean(is_khoa) : !dot.is_khoa;
-    if (nextKhoa) {
-      const chotCheck = await checkAttendanceFinalizedForRange(dot.tu_ngay, dot.den_ngay, { expandRelatedMonth: true });
-      if (!chotCheck.ok) {
-        return res.status(400).json({ ok: false, error: chotCheck.error_message, unfinalized_summary: chotCheck.summary_by_date });
-      }
-    }
-    dot.is_khoa = nextKhoa;
-    await dot.save();
-
-    return res.json({ ok: true, message: dot.is_khoa ? `Đã khóa sổ ${dot.label}` : `Đã mở khóa ${dot.label}`, is_khoa: dot.is_khoa });
-  } catch (err) {
-    return res.status(500).json({ ok: false, error: err.message });
-  }
-});
-
 /** DELETE /api/cauhinh/dot-thanh-toan/:id */
 router.delete('/api/cauhinh/dot-thanh-toan/:id', loginRequired, roleRequired('admin', 'quan_ly'), async (req, res) => {
   try {
     const { id } = req.params;
     const dot = await CauHinhDotThanhToan.findByPk(id);
     if (!dot) return res.status(404).json({ ok: false, error: 'Không tìm thấy đợt thanh toán' });
-    if (dot.is_khoa) return res.status(400).json({ ok: false, error: 'Đợt thanh toán đang bị khóa sổ, không thể xóa' });
 
     await dot.destroy();
     return res.json({ ok: true, message: 'Đã xóa đợt thanh toán thành công' });

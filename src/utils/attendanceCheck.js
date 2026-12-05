@@ -1,7 +1,152 @@
 const { Op } = require('sequelize');
 
+function getNowVN() {
+  const now = new Date();
+  const todayVN = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(now);
+  const timeParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(now);
+  const hh = timeParts.find(p => p.type === 'hour')?.value || '00';
+  const mm = timeParts.find(p => p.type === 'minute')?.value || '00';
+  return { todayVN, nowTime: `${hh === '24' ? '00' : hh}:${mm}` };
+}
+
 function getTodayVN() {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+  return getNowVN().todayVN;
+}
+
+function addDaysYMD(ymd, deltaDays) {
+  if (!ymd) return '';
+  const [y, m, d] = String(ymd).slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return ymd;
+  const dt = new Date(y, m - 1, d + deltaDays);
+  return formatYMD(dt);
+}
+
+function normalizeHHMM(timeStr, fallback = '12:25') {
+  if (!timeStr) return fallback;
+  const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return fallback;
+  return `${match[1].padStart(2, '0')}:${match[2]}`;
+}
+
+/**
+ * Xác định ngày tối đa được phép xuất báo cáo / tính số liệu:
+ * - Mặc định chỉ đến TRƯỚC ngày hiện tại (hôm qua).
+ * - Trừ khi ngày hiện tại (todayVN):
+ *   (1) Không có bán trú (!hasBoardingToday), HOẶC
+ *   (2) Đã kết thúc thời gian điểm danh (nowTime >= cutoffTime) VÀ tất cả các phòng đã chốt thủ công (isTodayFinalized).
+ */
+function evaluateReportDateWindow({
+  todayVN,
+  nowTime,
+  cauHinh = null,
+  hasBoardingToday = false,
+  isTodayFinalized = false,
+  loaiTruc = null,
+}) {
+  const yesterdayVN = addDaysYMD(todayVN, -1);
+  const cutoffTime = loaiTruc === 0
+    ? normalizeHHMM(cauHinh?.gio_ket_thuc_an, '11:55')
+    : normalizeHHMM(cauHinh?.gio_ket_thuc_ngu || cauHinh?.gio_ket_thuc_an, '12:25');
+  const normNowTime = normalizeHHMM(nowTime, '00:00');
+
+  let canIncludeToday = false;
+  let reason = 'before_attendance_end';
+  let reasonLabel = '';
+
+  if (!hasBoardingToday) {
+    canIncludeToday = true;
+    reason = 'no_boarding_today';
+    reasonLabel = 'hôm nay không có bán trú';
+  } else if (normNowTime >= cutoffTime && isTodayFinalized) {
+    canIncludeToday = true;
+    reason = 'today_finalized_after_end';
+    reasonLabel = `đã qua giờ điểm danh (${cutoffTime}) và tất cả phòng đã chốt`;
+  } else if (normNowTime < cutoffTime) {
+    canIncludeToday = false;
+    reason = 'before_attendance_end';
+    reasonLabel = `hôm nay có bán trú và chưa hết giờ điểm danh (${cutoffTime})`;
+  } else {
+    canIncludeToday = false;
+    reason = 'today_unfinalized';
+    reasonLabel = 'hôm nay chưa chốt điểm danh đầy đủ';
+  }
+
+  return {
+    todayVN,
+    yesterdayVN,
+    nowTime: normNowTime,
+    cutoffTime,
+    hasBoardingToday,
+    isTodayFinalized,
+    canIncludeToday,
+    maxAllowedDate: canIncludeToday ? todayVN : yesterdayVN,
+    reason,
+    reasonLabel,
+  };
+}
+
+async function getReportMaxAllowedDate(options = {}) {
+  const { PhanCongTrucGV, DiemDanhPhong, CauHinhNgay, Phong, CauHinhHeThong } = require('../models');
+  const { loaiTruc = null } = options || {};
+  const { todayVN, nowTime } = getNowVN();
+
+  const [cauHinh, activePhongs, phanCongsToday, cauhinhNgaysToday, diemDanhToday] = await Promise.all([
+    CauHinhHeThong.findOne({ raw: true }),
+    Phong.findAll({
+      where: { dang_dung: true },
+      attributes: ['ma_phong', 'loai_phong'],
+      raw: true,
+    }),
+    PhanCongTrucGV.findAll({
+      where: {
+        ngay: todayVN,
+        loai_truc: 0,
+        xac_nhan_truc: { [Op.ne]: false },
+      },
+      attributes: ['ngay', 'loai_truc', 'ma_phong_id', 'nhiem_vu'],
+      raw: true,
+    }),
+    CauHinhNgay.findAll({
+      where: { ngay: todayVN },
+      raw: true,
+    }),
+    DiemDanhPhong.findAll({
+      where: { ngay: todayVN, loai_truc: 0 },
+      raw: true,
+    }),
+  ]);
+
+  const requiredToday = buildRequiredShiftRooms(activePhongs, phanCongsToday, cauhinhNgaysToday);
+  const hasBoardingToday = requiredToday.size > 0;
+
+  let isTodayFinalized = true;
+  if (hasBoardingToday) {
+    const ddpMap = new Map();
+    diemDanhToday.forEach(d => {
+      ddpMap.set(`${d.ngay}_${d.loai_truc}_${d.ma_phong_id}`, d);
+    });
+    for (const [key] of requiredToday.entries()) {
+      const evalRes = evaluateRoomChotStatus(ddpMap.get(key));
+      if (!evalRes.isFinalized) {
+        isTodayFinalized = false;
+        break;
+      }
+    }
+  }
+
+  return evaluateReportDateWindow({
+    todayVN,
+    nowTime,
+    cauHinh,
+    hasBoardingToday,
+    isTodayFinalized,
+    loaiTruc,
+  });
 }
 
 function getLastDayOfMonth(year, month) {
@@ -159,24 +304,52 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
     targetMonth = null,
     specificDates = null,
     includeSleep = false,
+    allowFuture = false,
   } = options;
 
   const { effectiveStart, effectiveEnd } = resolveEffectiveCheckRange(start, end, { targetMonth });
 
-  if (!includeSleep && loaiTruc === 1) {
-    return {
-      ok: true,
-      effectiveStart,
-      effectiveEnd,
-      unfinalized_count: 0,
-      unfinalized_days_count: 0,
-      unfinalized: [],
-      summary_by_date: [],
-      error_message: null,
-    };
+  let windowInfo = null;
+  if (!allowFuture) {
+    windowInfo = await getReportMaxAllowedDate({ loaiTruc });
+    if (effectiveEnd > windowInfo.todayVN || effectiveStart > windowInfo.todayVN) {
+      return {
+        ok: false,
+        effectiveStart,
+        effectiveEnd,
+        max_allowed_date: windowInfo.maxAllowedDate,
+        today: windowInfo.todayVN,
+        unfinalized_count: 0,
+        unfinalized_days_count: 0,
+        unfinalized: [],
+        summary_by_date: [],
+        error_message:
+          `Không thể xuất báo cáo hoặc chốt sổ cho khoảng ngày tương lai (${formatDMY(effectiveStart)} → ${formatDMY(effectiveEnd)}). ` +
+          `Báo cáo chỉ được phép tính tối đa đến hết ngày ${formatDMY(windowInfo.maxAllowedDate)} (${windowInfo.reasonLabel})!`,
+      };
+    }
+
+    if (effectiveEnd === windowInfo.todayVN && !windowInfo.canIncludeToday && windowInfo.reason === 'before_attendance_end') {
+      return {
+        ok: false,
+        effectiveStart,
+        effectiveEnd,
+        max_allowed_date: windowInfo.maxAllowedDate,
+        today: windowInfo.todayVN,
+        unfinalized_count: 0,
+        unfinalized_days_count: 0,
+        unfinalized: [],
+        summary_by_date: [],
+        error_message:
+          `Hôm nay (${formatDMY(windowInfo.todayVN)}) đang có bán trú và chưa kết thúc thời gian điểm danh (sau ${windowInfo.cutoffTime}). ` +
+          `Hiện chỉ được phép xuất báo cáo đến trước ngày hiện tại (tối đa ${formatDMY(windowInfo.yesterdayVN)})!`,
+      };
+    }
   }
 
-  const queryLoaiTruc = (loaiTruc === 0 || loaiTruc === 1) ? loaiTruc : (!includeSleep ? 0 : null);
+  const queryLoaiTruc = !includeSleep
+    ? (loaiTruc === 0 || loaiTruc === 1 ? 0 : 0)
+    : (loaiTruc === 0 || loaiTruc === 1 ? loaiTruc : null);
 
   const pcWhere = {
     ngay: { [Op.between]: [effectiveStart, effectiveEnd] },
@@ -267,6 +440,8 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
       ok: true,
       effectiveStart,
       effectiveEnd,
+      max_allowed_date: windowInfo?.maxAllowedDate || null,
+      today: windowInfo?.todayVN || null,
       unfinalized_count: 0,
       unfinalized_days_count: 0,
       unfinalized: [],
@@ -283,17 +458,22 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
   });
   const moreCount = summaryByDate.length - 6;
   const moreText = moreCount > 0 ? `\n... và ${moreCount} ngày khác chưa chốt hoàn tất.` : '';
+  const maxDateHint = windowInfo?.maxAllowedDate && effectiveEnd > windowInfo.maxAllowedDate
+    ? `\n(Hiện tại chỉ có thể xuất báo cáo tối đa đến hết ngày ${formatDMY(windowInfo.maxAllowedDate)}.)`
+    : '';
 
   const errorMessage =
     `Chưa chốt điểm danh đầy đủ! Còn ${unfinalized.length} lượt phòng trong ${summaryByDate.length} ngày thuộc kỳ/tháng này chưa chốt chính thức (Lưu ý: Hệ thống tự động chốt vẫn tính là CHƯA CHỐT):\n` +
     dateDescriptions.join('\n') +
     moreText +
-    `\nVui lòng vào Điểm danh hoặc Giám sát chốt để chốt điểm danh tất cả các ngày liên quan trước khi thực hiện!`;
+    `\nVui lòng vào Điểm danh hoặc Giám sát chốt để chốt điểm danh tất cả các ngày liên quan trước khi thực hiện!${maxDateHint}`;
 
   return {
     ok: false,
     effectiveStart,
     effectiveEnd,
+    max_allowed_date: windowInfo?.maxAllowedDate || null,
+    today: windowInfo?.todayVN || null,
     unfinalized_count: unfinalized.length,
     unfinalized_days_count: summaryByDate.length,
     unfinalized,
@@ -303,6 +483,11 @@ async function checkAttendanceFinalizedForRange(start, end, options = {}) {
 }
 
 module.exports = {
+  getNowVN,
+  getTodayVN,
+  addDaysYMD,
+  evaluateReportDateWindow,
+  getReportMaxAllowedDate,
   getRelatedMonthBounds,
   resolveEffectiveCheckRange,
   evaluateRoomChotStatus,

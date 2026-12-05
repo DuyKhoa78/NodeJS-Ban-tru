@@ -268,7 +268,7 @@ it('CSV column limit rejects files with > 30 columns', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n📌 5. Testing Attendance Lock Range Boundaries');
 
-const { resolveEffectiveCheckRange, buildRequiredShiftRooms } = require('../src/utils/attendanceCheck');
+const { resolveEffectiveCheckRange, buildRequiredShiftRooms, evaluateReportDateWindow } = require('../src/utils/attendanceCheck');
 
 it('resolveEffectiveCheckRange keeps exact [start, end] for Nov 2026 without spilling into Dec 2026', () => {
   const r = resolveEffectiveCheckRange('2026-11-01', '2026-11-30', {
@@ -502,6 +502,203 @@ it('resolveDirectInheritance carries forward dinh_ky allowances for both built-i
   assert.strictEqual(haOneTime.tanSuat, 'mot_lan');
   assert.strictEqual(haOneTime.nguonCapNhat, 'ke_thua_mot_lan');
   assert.strictEqual(haOneTime.ghiChu, 'Tổng hợp DSHS bán trú');
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 7. Y TE ATTENDANCE TRACKING (CHAU ONLY, SEPARATE FROM GIAM SAT)
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n📌 7. Testing Dedicated Y Te Attendance & Report Calculation');
+
+const {
+  computeYTeStats,
+  buildYTeReportPayload,
+  isMaiQuynhChauName,
+  isTranNhatTanName,
+} = require('../src/utils/yTeAttendance');
+
+it('isMaiQuynhChauName and isTranNhatTanName match only the right assignees cleanly', () => {
+  assert.strictEqual(isMaiQuynhChauName('Mai Quỳnh Châu'), true);
+  assert.strictEqual(isMaiQuynhChauName('mai quynh chau'), true);
+  assert.strictEqual(isMaiQuynhChauName('Nguyễn Ngọc Cầm'), false);
+  assert.strictEqual(isTranNhatTanName('Trần Nhật Tân'), true);
+  assert.strictEqual(isTranNhatTanName('tran nhat tan'), true);
+  assert.strictEqual(isTranNhatTanName('Vũ Quốc Phong'), false);
+});
+
+it('computeYTeStats defaults boarding days to present unless marked Vang, supports explicit check-in, and yields 0 when empty', () => {
+  const sepDates = ['2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10'];
+  const defaultStats = computeYTeStats(sepDates, [], 70000, { id: 10, ho_ten: 'Mai Quỳnh Châu', so_tai_khoan: '060326378898' }, 'y_te');
+  assert.strictEqual(defaultStats.totalDays, 4);
+  assert.strictEqual(defaultStats.totalMoney, 280000);
+  assert.strictEqual(defaultStats.hasRealData, true);
+
+  const withAbsent = computeYTeStats(
+    sepDates,
+    [
+      { ngay: '2026-09-08', loai_cong_tac: 'y_te', co_mat: false, ghi_chu: 'Nghỉ phép' },
+      { ngay: '2026-09-09', loai_cong_tac: 'y_te', co_mat: true, ghi_chu: '' },
+      { ngay: '2026-09-09', loai_cong_tac: 'thiet_bi', co_mat: false, ghi_chu: '' },
+    ],
+    70000,
+    null,
+    'y_te'
+  );
+  assert.strictEqual(withAbsent.totalDays, 3);
+  assert.strictEqual(withAbsent.totalMoney, 210000);
+  assert.deepStrictEqual(withAbsent.absentDates, ['2026-09-08']);
+  assert.deepStrictEqual(withAbsent.presentDates, ['2026-09-07', '2026-09-09', '2026-09-10']);
+
+  // Empty month with no boarding days & no Y te rows -> 0
+  const emptyStats = computeYTeStats([], [], 70000, null, 'y_te');
+  assert.strictEqual(emptyStats.hasRealData, false);
+  assert.strictEqual(emptyStats.totalDays, 0);
+  assert.strictEqual(emptyStats.totalMoney, 0);
+
+  // Explicit check-in on non-boarding date -> counted
+  const manualSat = computeYTeStats([], [{ ngay: '2026-12-05', loai_cong_tac: 'thiet_bi', co_mat: true }], 100000, null, 'thiet_bi');
+  assert.strictEqual(manualSat.hasRealData, true);
+  assert.strictEqual(manualSat.totalDays, 1);
+  assert.strictEqual(manualSat.totalMoney, 100000);
+});
+
+it('buildYTeReportPayload outputs both Mai Quynh Chau (Y te) and Tran Nhat Tan (Thiet bi dien) with independent counts', () => {
+  const workDays = [
+    { dateStr: '2026-09-07', dowStr: '2', dayMonth: '07/09', day: 7 },
+    { dateStr: '2026-09-08', dowStr: '3', dayMonth: '08/09', day: 8 },
+    { dateStr: '2026-09-09', dowStr: '4', dayMonth: '09/09', day: 9 },
+  ];
+  const payload = buildYTeReportPayload(
+    workDays,
+    [
+      { ngay: '2026-09-08', loai_cong_tac: 'y_te', co_mat: false },
+      { ngay: '2026-09-09', loai_cong_tac: 'thiet_bi', co_mat: false },
+    ],
+    70000,
+    { id: 10, ho_ten: 'Mai Quỳnh Châu', so_tai_khoan: '060326378898' },
+    100000,
+    { id: 28, ho_ten: 'Trần Nhật Tân', so_tai_khoan: '060146415418' }
+  );
+  assert.strictEqual(payload.yTeList.length, 2);
+  assert.strictEqual(payload.yTeList[0].ho_ten, 'Mai Quỳnh Châu');
+  assert.strictEqual(payload.yTeList[0].so_ca, 2);
+  assert.strictEqual(payload.yTeList[0].thanh_tien, 140000);
+  assert.strictEqual(payload.yTeList[1].ho_ten, 'Trần Nhật Tân');
+  assert.strictEqual(payload.yTeList[1].so_ca, 2);
+  assert.strictEqual(payload.yTeList[1].thanh_tien, 200000);
+  assert.deepStrictEqual(payload.dailyTotalsYTe, [2, 1, 1]);
+  assert.strictEqual(payload.totalDaysYTe, 2);
+  assert.strictEqual(payload.totalDaysThietBi, 2);
+  assert.strictEqual(payload.totalDaysCombined, 4);
+});
+
+const { planKyTrucSync } = require('../src/utils/kySync');
+
+it('planKyTrucSync updates stale Ky 1 and adds missing KeToan periods without deleting paid rows', () => {
+  const ktPeriods = [
+    { id: 2, ten_ky: 'Tháng 09/2026', tu_ngay: '2026-09-07', den_ngay: '2026-09-30', trang_thai: 'dang_dien_ra' },
+    { id: 3, ten_ky: 'Tháng 10/2026', tu_ngay: '2026-10-01', den_ngay: '2026-10-31', trang_thai: 'dang_dien_ra' },
+    { id: 4, ten_ky: 'Tháng 11/2026', tu_ngay: '2026-11-01', den_ngay: '2026-11-30', trang_thai: 'dang_dien_ra' },
+  ];
+  const existingKyTruc = [
+    { id: 1, ten_ky: 'Kỳ 1', tu_ngay: '2026-09-07', den_ngay: '2026-10-10', trang_thai: 'dang_dien_ra' },
+  ];
+  const plan = planKyTrucSync(ktPeriods, existingKyTruc, new Set());
+  assert.strictEqual(plan.updates.length, 1);
+  assert.strictEqual(plan.updates[0].id, 1);
+  assert.strictEqual(plan.updates[0].data.ten_ky, 'Tháng 09/2026');
+  assert.strictEqual(plan.updates[0].data.den_ngay, '2026-09-30');
+  assert.strictEqual(plan.creates.length, 2);
+  assert.deepStrictEqual(plan.creates.map(c => c.ten_ky), ['Tháng 10/2026', 'Tháng 11/2026']);
+  assert.strictEqual(plan.deletes.length, 0);
+});
+
+it('resolveDirectInheritance seeds baseline only on first period and never resurrects baseline 700k when hasPriorKy is true', () => {
+  const catDirect = { loai_tinh: 'truc_tiep', tan_suat: 'dinh_ky' };
+  const baseVals = { tienNguon: 700000, tienNhap: 700000, tanSuat: 'dinh_ky' };
+
+  // Kỳ đầu tiên (chưa có kỳ trước): dùng baseline 700k
+  const firstKy = resolveDirectInheritance(catDirect, null, baseVals, { hasPriorKy: false });
+  assert.strictEqual(firstKy.thanhTien, 700000);
+  assert.strictEqual(firstKy.inherited, false);
+
+  // Kỳ kế tiếp có prevCt = 0 (đã xóa về 0 ở kỳ trước): giữ 0đ
+  const zeroPrev = resolveDirectInheritance(
+    catDirect,
+    { tien_nhap: 0, thanh_tien: 0, tan_suat: 'dinh_ky', duoc_chon: true, nguon_cap_nhat: 'manual' },
+    baseVals,
+    { hasPriorKy: true }
+  );
+  assert.strictEqual(zeroPrev.thanhTien, 0);
+  assert.strictEqual(zeroPrev.inherited, true);
+
+  // Kỳ sau nữa khi prevCt không có dòng (vd. kỳ 11 không lưu dòng 0đ) nhưng đã có kỳ trước: phải giữ 0đ, KHÔNG hồi phục 700k!
+  const missingInPriorKy = resolveDirectInheritance(catDirect, null, baseVals, { hasPriorKy: true });
+  assert.strictEqual(missingInPriorKy.thanhTien, 0);
+  assert.strictEqual(missingInPriorKy.tienNguon, 0);
+  assert.strictEqual(missingInPriorKy.tienNhap, 0);
+  assert.strictEqual(missingInPriorKy.inherited, true);
+
+  // Khoản một lần từ kỳ trước chuyển sang để đối chiếu với duocChon = false
+  const oneTimePrev = resolveDirectInheritance(
+    catDirect,
+    { tien_nhap: 300000, thanh_tien: 300000, tan_suat: 'mot_lan', duoc_chon: true },
+    { tienNguon: 0, tienNhap: 0, tanSuat: 'mot_lan' },
+    { hasPriorKy: true }
+  );
+  assert.strictEqual(oneTimePrev.thanhTien, 300000);
+  assert.strictEqual(oneTimePrev.duocChon, false);
+  assert.strictEqual(oneTimePrev.tanSuat, 'mot_lan');
+});
+
+it('evaluateReportDateWindow caps at yesterday unless today has no boarding OR attendance ended and all rooms finalized', () => {
+  const cauHinh = { gio_ket_thuc_an: '11:55', gio_ket_thuc_ngu: '12:25' };
+
+  // 1. Ngày hôm nay không có bán trú (vd Thứ 7 05/12/2026): cho phép đến hôm nay
+  const satNoBoarding = evaluateReportDateWindow({
+    todayVN: '2026-12-05',
+    nowTime: '09:30',
+    cauHinh,
+    hasBoardingToday: false,
+    isTodayFinalized: true,
+  });
+  assert.strictEqual(satNoBoarding.canIncludeToday, true);
+  assert.strictEqual(satNoBoarding.maxAllowedDate, '2026-12-05');
+
+  // 2. Ngày hôm nay có bán trú nhưng chưa hết giờ điểm danh (11:30 < 12:25): chỉ cho phép đến hôm qua
+  const beforeEnd = evaluateReportDateWindow({
+    todayVN: '2026-12-07',
+    nowTime: '11:30',
+    cauHinh,
+    hasBoardingToday: true,
+    isTodayFinalized: true,
+  });
+  assert.strictEqual(beforeEnd.canIncludeToday, false);
+  assert.strictEqual(beforeEnd.maxAllowedDate, '2026-12-06');
+  assert.strictEqual(beforeEnd.reason, 'before_attendance_end');
+
+  // 3. Đã qua giờ điểm danh (14:00 >= 12:25) nhưng chưa chốt đủ: chỉ cho phép đến hôm qua
+  const afterEndUnfinalized = evaluateReportDateWindow({
+    todayVN: '2026-12-07',
+    nowTime: '14:00',
+    cauHinh,
+    hasBoardingToday: true,
+    isTodayFinalized: false,
+  });
+  assert.strictEqual(afterEndUnfinalized.canIncludeToday, false);
+  assert.strictEqual(afterEndUnfinalized.maxAllowedDate, '2026-12-06');
+  assert.strictEqual(afterEndUnfinalized.reason, 'today_unfinalized');
+
+  // 4. Đã qua giờ điểm danh (14:00 >= 12:25) VÀ mọi người đã chốt hết: cho phép đến hôm nay
+  const afterEndFinalized = evaluateReportDateWindow({
+    todayVN: '2026-12-07',
+    nowTime: '14:00',
+    cauHinh,
+    hasBoardingToday: true,
+    isTodayFinalized: true,
+  });
+  assert.strictEqual(afterEndFinalized.canIncludeToday, true);
+  assert.strictEqual(afterEndFinalized.maxAllowedDate, '2026-12-07');
+  assert.strictEqual(afterEndFinalized.reason, 'today_finalized_after_end');
 });
 
 console.log('\n====================================================');

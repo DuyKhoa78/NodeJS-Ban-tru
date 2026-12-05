@@ -1,3 +1,8 @@
+function isDirectCategory(cat) {
+  const loai = cat?.loai_tinh || cat?.loai_tinh_toan || '';
+  return loai === 'truc_tiep' || loai === 'nhap_truc_tiep';
+}
+
 /**
  * Quy tắc kế thừa các khoản phụ cấp nhập trực tiếp (loai_tinh: 'truc_tiep' | 'nhap_truc_tiep')
  * từ kỳ tổng hợp liền trước sang kỳ mới.
@@ -8,11 +13,28 @@
  * - Nếu kỳ trước là 'mot_lan' / '1_lan' / 'phat_sinh':
  *   vẫn mang số tiền & ghi chú sang kỳ mới nhưng tự động đặt duocChon = false
  *   để hiển thị đối chiếu trên bảng (gạch mờ) mà KHÔNG tính vào Tổng cộng, In, Xuất báo cáo hay Chốt kỳ.
- * - Nếu không có dữ liệu kỳ trước (!prevCt): giữ nguyên baseVals từ CSDL / baseline.
+ * - Nếu không có dữ liệu kỳ trước (!prevCt):
+ *   + Khi hệ thống ĐÃ có kỳ trước đó (hasPriorKy = true): không tự hồi phục baseline cũ (trả về 0 đ),
+ *     tránh trường hợp khoản đã bỏ về 0 đ bị nhảy lại ở các kỳ kế tiếp.
+ *   + Khi là kỳ đầu tiên (hasPriorKy = false): giữ nguyên baseVals từ CSDL / baseline.
  */
-function resolveDirectInheritance(cat, prevCt, baseVals) {
-  const loai = cat?.loai_tinh || cat?.loai_tinh_toan || '';
-  const isDirect = loai === 'truc_tiep' || loai === 'nhap_truc_tiep';
+function resolveDirectInheritance(cat, prevCt, baseVals, options = {}) {
+  const isDirect = isDirectCategory(cat);
+  const hasPriorKy = Boolean(options?.hasPriorKy);
+
+  if (isDirect && !prevCt && hasPriorKy) {
+    return {
+      tienNguon: 0,
+      tienNhap: 0,
+      thanhTien: 0,
+      duocChon: true,
+      tanSuat: baseVals?.tanSuat || cat?.tan_suat || 'dinh_ky',
+      ghiChu: '',
+      nguonCapNhat: 'ke_thua_dinh_ky',
+      inherited: true,
+    };
+  }
+
   if (!isDirect || !prevCt) {
     const baseAmt = baseVals.tienNhap > 0 ? baseVals.tienNhap : baseVals.tienNguon;
     return {
@@ -62,5 +84,6 @@ function resolveDirectInheritance(cat, prevCt, baseVals) {
 }
 
 module.exports = {
+  isDirectCategory,
   resolveDirectInheritance,
 };

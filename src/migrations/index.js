@@ -531,6 +531,57 @@ const migrations = [
         console.warn('Migration 20261204_add_duoc_chon_to_chi_tiet_khoan_chi warning:', err.message);
       });
     }
+  },
+  {
+    id: '20261205_create_diem_danh_y_te',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS "nghiepvu_diemdanh_y_te" (
+          "id" SERIAL PRIMARY KEY,
+          "ma_gv_id" INTEGER REFERENCES "quanli_giaovien"("id") ON DELETE SET NULL,
+          "ho_ten" VARCHAR(150) NOT NULL DEFAULT 'Mai Quỳnh Châu',
+          "ngay" DATE NOT NULL UNIQUE,
+          "co_mat" BOOLEAN NOT NULL DEFAULT true,
+          "ghi_chu" TEXT DEFAULT '',
+          "nguoi_cap_nhat_id" INTEGER REFERENCES "accounts_staffuser"("id") ON DELETE SET NULL,
+          "ngay_cap_nhat" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS "idx_nghiepvu_diemdanh_y_te_ngay"
+          ON "nghiepvu_diemdanh_y_te" ("ngay");
+      `).catch(err => {
+        console.warn('Migration 20261205_create_diem_danh_y_te warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261205_add_loai_cong_tac_to_diemdanh_y_te',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "nghiepvu_diemdanh_y_te"
+        ADD COLUMN IF NOT EXISTS "loai_cong_tac" VARCHAR(30) NOT NULL DEFAULT 'y_te';
+
+        ALTER TABLE "nghiepvu_diemdanh_y_te"
+        DROP CONSTRAINT IF EXISTS "nghiepvu_diemdanh_y_te_ngay_key";
+
+        DROP INDEX IF EXISTS "idx_nghiepvu_diemdanh_y_te_ngay";
+
+        CREATE UNIQUE INDEX IF NOT EXISTS "idx_nghiepvu_diemdanh_y_te_ngay_loai"
+          ON "nghiepvu_diemdanh_y_te" ("ngay", "loai_cong_tac");
+      `).catch(err => {
+        console.warn('Migration 20261205_add_loai_cong_tac_to_diemdanh_y_te warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261205_drop_thutien_bantru_and_khoa_ky',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        DROP TABLE IF EXISTS "nghiepvu_thutien_bantru" CASCADE;
+        ALTER TABLE "core_cauhinh_dot_thanhtoan" DROP COLUMN IF EXISTS "is_khoa";
+      `).catch(err => {
+        console.warn('Migration 20261205_drop_thutien_bantru_and_khoa_ky warning:', err.message);
+      });
+    }
   }
 ];
 

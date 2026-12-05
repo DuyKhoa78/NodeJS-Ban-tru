@@ -36,11 +36,6 @@ const CauHinhDotThanhToan = sequelize.define('CauHinhDotThanhToan', {
     type: DataTypes.STRING(255),
     allowNull: true,
   },
-  is_khoa: {
-    type: DataTypes.BOOLEAN,
-    defaultValue: false,
-    comment: 'Khóa sổ kỳ kế toán đợt này (không cho sửa điểm danh / phân công)',
-  },
 }, {
   tableName: 'core_cauhinh_dot_thanhtoan',
   timestamps: true,
