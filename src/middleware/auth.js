@@ -14,6 +14,11 @@ function invalidateUserCache(userId) {
   }
 }
 
+function isApiRequest(req) {
+  const fullPath = String(req.originalUrl || `${req.baseUrl || ''}${req.path || ''}`);
+  return fullPath.startsWith('/api/');
+}
+
 /**
  * Middleware: Attach user vào req.user từ Token (Authorization header) hoặc Session
  */
@@ -69,7 +74,7 @@ async function attachUser(req, res, next) {
         req.session.user = sessionUser;
       } else {
         req.session.destroy();
-        if (req.path.startsWith('/api/')) {
+        if (isApiRequest(req)) {
           return res.status(401).json({ ok: false, error: 'Tài khoản không tồn tại' });
         }
         return res.redirect('/login/');
@@ -92,7 +97,7 @@ async function attachUser(req, res, next) {
 function loginRequired(req, res, next) {
   const isAuth = Boolean(req.user || req.userId || (req.session && req.session.userId));
   if (!isAuth) {
-    if (req.path.startsWith('/api/')) {
+    if (isApiRequest(req)) {
       return res.status(401).json({ ok: false, error: 'Chưa đăng nhập' });
     }
     return res.redirect('/login/');
@@ -108,7 +113,7 @@ function roleRequired(...roles) {
   return (req, res, next) => {
     const user = req.user || req.session?.user;
     if (!user) {
-      if (req.path.startsWith('/api/')) {
+      if (isApiRequest(req)) {
         return res.status(401).json({ ok: false, error: 'Chưa đăng nhập' });
       }
       return res.redirect('/login/');
@@ -116,7 +121,7 @@ function roleRequired(...roles) {
     if (user.is_superuser || roles.includes(user.role)) {
       return next();
     }
-    if (req.path.startsWith('/api/')) {
+    if (isApiRequest(req)) {
       return res.status(403).json({ ok: false, error: 'Không có quyền thực hiện thao tác này' });
     }
     return res.redirect('/');
@@ -155,7 +160,7 @@ async function maintenanceCheck(req, res, next) {
       }
 
       // Trả về 503 cho API
-      if (req.path.startsWith('/api/')) {
+      if (isApiRequest(req)) {
         return res.status(503).json({
           ok: false,
           maintenance: true,
