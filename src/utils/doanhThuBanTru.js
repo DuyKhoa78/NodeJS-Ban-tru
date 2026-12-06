@@ -29,7 +29,7 @@ const DEFAULT_BQL_MEMBERS = [
 // Danh sách 29 lớp & GVCN năm học 2026-2027 kèm số tài khoản thụ hưởng chính thức
 const DEFAULT_GVCN_2026_2027 = [
     { lop: '10A1', ho_ten: 'Nguyễn Thị Thu Hồng', so_tai_khoan: '0986671051' },
-    { lop: '10A2', ho_ten: 'Huỳnh Nguyễn Bích Phượng', so_tai_khoan: '338367193' },
+    { lop: '10A2', ho_ten: 'Huỳnh Nguyễn Bích Phượng', so_tai_khoan: '0338367193' },
     { lop: '10A3', ho_ten: 'Trần Thị Kim Thoại', so_tai_khoan: '0388706578' },
     { lop: '10A4', ho_ten: 'Bùi Phùng Đức Anh', so_tai_khoan: '060183474475' },
     { lop: '10A5', ho_ten: 'Lý Công Thành', so_tai_khoan: '060326149384' },

@@ -698,6 +698,30 @@ const migrations = [
         console.warn('Migration 20261205_seed_gvcn_2026_2027_bank_accounts warning:', err.message);
       }
     }
+  },
+  {
+    id: '20261206_sync_gvcn_2026_2027_bank_accounts_v2',
+    up: async (sequelize) => {
+      try {
+        const { DEFAULT_GVCN_2026_2027 } = require('../utils/doanhThuBanTru');
+        for (const item of DEFAULT_GVCN_2026_2027) {
+          await sequelize.query(
+            `UPDATE "core_ke_toan_gvcn_lop"
+             SET "ho_ten" = :ho_ten, "so_tai_khoan" = :stk, "updated_at" = NOW()
+             WHERE "nam_hoc" = '2026-2027' AND "lop" = :lop;`,
+            {
+              replacements: {
+                ho_ten: item.ho_ten,
+                stk: item.so_tai_khoan,
+                lop: item.lop,
+              },
+            }
+          );
+        }
+      } catch (err) {
+        console.warn('Migration 20261206_sync_gvcn_2026_2027_bank_accounts_v2 warning:', err.message);
+      }
+    }
   }
 ];
 
