@@ -191,10 +191,13 @@ router.get('/api/hocsinh/export-csv/', loginRequired, roleRequired('admin', 'qua
       ].join(',');
     }).join('\n');
 
-    const today = new Date().toISOString().slice(0, 10);
-    const filename = lop ? `Danh_Sach_HS_Ban_Tru_Lop_${lop}_${today}.csv` : `Danh_Sach_Toan_Bo_HS_Dang_Ban_Tru_${today}.csv`;
+    const today = new Date().toISOString().slice(0, 10).split('-').reverse().join('-');
+    const safeLop = lop ? String(lop).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]/g, '_') : '';
+    const filename = safeLop
+      ? `Danh_Sach_Hoc_Sinh_Ban_Tru_Lop_${safeLop}_${today}.csv`
+      : `Danh_Sach_Toan_Bo_Hoc_Sinh_Ban_Tru_${today}.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     return res.send(header + rows);
   } catch (err) {
     return res.status(500).json({ ok: false, error: err.message });

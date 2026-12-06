@@ -3394,7 +3394,17 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
             { width: 22 },
         ];
 
-        const filename = `Bang_Tong_Hop_Chi_Tra_Ban_Tru_${ky.id}.xlsx`;
+        const safeKyAscii = String(ky.ten_ky || `Ky_${ky.id}`)
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .replace(/Đ/g, 'D')
+            .replace(/\//g, '-')
+            .replace(/[^a-zA-Z0-9_-]+/g, '_')
+            .replace(/_*-_*/g, '-')
+            .replace(/_{2,}/g, '_')
+            .replace(/^[_-]+|[_-]+$/g, '');
+        const filename = `Bang_Tong_Hop_Chi_Tra_Cong_Tac_Phuc_Vu_Ban_Tru_${safeKyAscii}.xlsx`;
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
         await wb.xlsx.write(res);

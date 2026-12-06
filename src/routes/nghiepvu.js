@@ -6371,8 +6371,11 @@ router.get('/api/lichtruc/export/', loginRequired, roleRequired('admin', 'quan_l
             row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: r.loai_truc === 0 ? 'FFfef3c7' : 'FFede9fe' } };
         }
 
+        const tuanDMY = String(tuan || '').split('-').length === 3
+            ? String(tuan).split('-').reverse().join('-')
+            : String(tuan || '').replace(/[^a-zA-Z0-9_-]/g, '_');
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        res.setHeader('Content-Disposition', `attachment; filename="lichtruc_${tuan}.xlsx"`);
+        res.setHeader('Content-Disposition', `attachment; filename="Bang_Phan_Cong_Truc_Ban_Tru_Tuan_${tuanDMY}.xlsx"`);
         await wb.xlsx.write(res);
         res.end();
     } catch (err) { return res.status(500).json({ ok: false, error: err.message }); }

@@ -414,9 +414,12 @@ router.get('/api/thuc-don/excel-template', loginRequired, roleRequired('admin'),
       { width: 26 },
     ];
 
+    const mondayDMY = String(mondayStr || '').split('-').length === 3
+      ? String(mondayStr).split('-').reverse().join('-')
+      : String(mondayStr || '').replace(/[^a-zA-Z0-9_-]/g, '_');
     const buf = await wb.xlsx.writeBuffer();
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="Mau_Thuc_Don_Tuan_${mondayStr}.xlsx"`);
+    res.setHeader('Content-Disposition', `attachment; filename="Mau_Thuc_Don_Ban_Tru_Tuan_${mondayDMY}.xlsx"`);
     return res.send(Buffer.from(buf));
   } catch (err) {
     console.error('GET /api/thuc-don/excel-template error:', err);
