@@ -1818,11 +1818,28 @@ function dateVn(value) {
     return date ? date.split('-').reverse().join('/') : '';
 }
 
+function vnMoneyNumFmt(val = 0) {
+    const n = Math.round(Number(val) || 0);
+    if (n < 0) {
+        const abs = Math.abs(n);
+        if (abs >= 1e9) return '0"."000"."000"."000;-0"."000"."000"."000;0';
+        if (abs >= 1e6) return '0"."000"."000;-0"."000"."000;0';
+        if (abs >= 1e3) return '0"."000;-0"."000;0';
+        return '0;-0;0';
+    }
+    if (n >= 1e9) return '0"."000"."000"."000';
+    return '[>=1000000]0"."000"."000;[>=1000]0"."000;0';
+}
+
 async function sendWorkbook(res, workbook, filename) {
     workbook.eachSheet((ws) => {
         ws.eachRow({ includeEmpty: false }, (row) => {
             row.eachCell({ includeEmpty: false }, (cell) => {
                 cell.font = { ...(cell.font || {}), name: 'Times New Roman' };
+                if (cell.numFmt === '#,##0') {
+                    const rawVal = cell.value && typeof cell.value === 'object' ? cell.value.result : cell.value;
+                    cell.numFmt = vnMoneyNumFmt(rawVal);
+                }
             });
         });
     });
