@@ -27,6 +27,19 @@ const ACTIVITY_CONFIG = Object.freeze({
     muc_gvcn_lop: 150000,
     tien_gvcn: 4350000,
   },
+  ai: {
+    label: 'Câu lạc bộ AI',
+    shortLabel: 'AI',
+    don_gia: 100000,
+    ty_le_trich: 17,
+    ty_le_hoa_don: 83,
+    ty_le_thue_tndn: 2,
+    ty_le_csvc: 5,
+    tien_to_truong: 500000,
+    so_lop_gvcn: 29,
+    muc_gvcn_lop: 150000,
+    tien_gvcn: 4350000,
+  },
 });
 
 const DEFAULT_BQL_MEMBERS = Object.freeze([
@@ -40,6 +53,7 @@ const DEFAULT_BQL_MEMBERS = Object.freeze([
 const SUBJECT_LEADS = Object.freeze({
   bong_ban: { ho_ten: 'Cao Thị Mai Huệ', nhiem_vu: 'Tổ Trưởng Bộ Môn Thể Dục /QPAN', so_tai_khoan: '060275595589' },
   tieng_anh: { ho_ten: 'Phan Khánh Vân', nhiem_vu: 'Tổ Trưởng Bộ Môn Tiếng Anh', so_tai_khoan: '0906096099' },
+  ai: { ho_ten: 'Tổ trưởng Bộ môn AI', nhiem_vu: 'Tổ Trưởng Bộ Môn Tin học / AI', so_tai_khoan: '' },
 });
 
 function asMoney(value) {

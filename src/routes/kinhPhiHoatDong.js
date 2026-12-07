@@ -451,6 +451,11 @@ async function getActivitySettingsMap(namHoc) {
             so_lop_gvcn: defaultLopCount,
             tien_gvcn: Math.round(defaultLopCount * ACTIVITY_CONFIG.tieng_anh.muc_gvcn_lop),
         },
+        ai: {
+            ...ACTIVITY_CONFIG.ai,
+            so_lop_gvcn: defaultLopCount,
+            tien_gvcn: Math.round(defaultLopCount * ACTIVITY_CONFIG.ai.muc_gvcn_lop),
+        },
     };
     if (!KeToanKinhPhiThietLap || !namHoc) return base;
     const savedRows = await KeToanKinhPhiThietLap.findAll({
@@ -510,6 +515,14 @@ async function getBqlConfigForYear(namHoc) {
             so_tai_khoan:
                 bankByName[normalizePersonKey(SUBJECT_LEADS.tieng_anh.ho_ten)] ||
                 SUBJECT_LEADS.tieng_anh.so_tai_khoan ||
+                '',
+        },
+        ai: {
+            ho_ten: SUBJECT_LEADS.ai.ho_ten,
+            nhiem_vu: SUBJECT_LEADS.ai.nhiem_vu,
+            so_tai_khoan:
+                bankByName[normalizePersonKey(SUBJECT_LEADS.ai.ho_ten)] ||
+                SUBJECT_LEADS.ai.so_tai_khoan ||
                 '',
         },
     };
@@ -577,6 +590,13 @@ async function getBqlConfigForYear(namHoc) {
             nhiem_vu: String(savedLeadsRaw.tieng_anh?.nhiem_vu || defaultLeads.tieng_anh.nhiem_vu).trim(),
             so_tai_khoan: String(
                 savedLeadsRaw.tieng_anh?.so_tai_khoan ?? defaultLeads.tieng_anh.so_tai_khoan
+            ).trim(),
+        },
+        ai: {
+            ho_ten: String(savedLeadsRaw.ai?.ho_ten || defaultLeads.ai.ho_ten).trim(),
+            nhiem_vu: String(savedLeadsRaw.ai?.nhiem_vu || defaultLeads.ai.nhiem_vu).trim(),
+            so_tai_khoan: String(
+                savedLeadsRaw.ai?.so_tai_khoan ?? defaultLeads.ai.so_tai_khoan
             ).trim(),
         },
     };
@@ -694,6 +714,11 @@ router.put('/cau-hinh-bql', financeOnly, async (req, res) => {
             ho_ten: String(rawLeads.tieng_anh?.ho_ten || SUBJECT_LEADS.tieng_anh.ho_ten).trim(),
             nhiem_vu: String(rawLeads.tieng_anh?.nhiem_vu || SUBJECT_LEADS.tieng_anh.nhiem_vu).trim(),
             so_tai_khoan: String(rawLeads.tieng_anh?.so_tai_khoan ?? SUBJECT_LEADS.tieng_anh.so_tai_khoan).trim(),
+        },
+        ai: {
+            ho_ten: String(rawLeads.ai?.ho_ten ?? SUBJECT_LEADS.ai.ho_ten).trim(),
+            nhiem_vu: String(rawLeads.ai?.nhiem_vu || SUBJECT_LEADS.ai.nhiem_vu).trim(),
+            so_tai_khoan: String(rawLeads.ai?.so_tai_khoan ?? SUBJECT_LEADS.ai.so_tai_khoan).trim(),
         },
     };
 
@@ -1407,6 +1432,8 @@ function formatOfficialPayoutTitle(sortedPeriods = []) {
     const prefix =
         act === 'tieng_anh'
             ? 'CHI HỖ TRỢ BAN QUẢN LÝ TỔ CHỨC HỌC TIẾNG ANH VỚI NGƯỜI NƯỚC NGOÀI'
+            : act === 'ai'
+            ? 'CHI HỖ TRỢ BAN QUẢN LÝ CÂU LẠC BỘ AI'
             : 'CHI HỖ TRỢ BAN QUẢN LÝ CÂU LẠC BỘ BÓNG BÀN';
     const monthTags = Array.from(new Set(sortedPeriods.map(resolvePeriodCalendarMonthYear)));
     const allSupplementary = sortedPeriods.every(
@@ -2027,7 +2054,12 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         (reqUser.role === 'Kế toán' && reqUser.name ? reqUser.name : 'Trần Thị Hồng Cẩm');
 
     const periodMonthYear = resolvePeriodCalendarMonthYear(data.ky).replace('/', '-');
-    const actShort = data.ky?.loai_hoat_dong === 'tieng_anh' ? 'TIẾNG ANH' : 'BÓNG BÀN';
+    const actShort =
+        data.ky?.loai_hoat_dong === 'tieng_anh'
+            ? 'TIẾNG ANH'
+            : data.ky?.loai_hoat_dong === 'ai'
+            ? 'AI'
+            : 'BÓNG BÀN';
     const sheetTabName = `${actShort} ${periodMonthYear}`.slice(0, 31);
 
     const workbook = new ExcelJS.Workbook();
@@ -2300,7 +2332,12 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
 
     sheet.pageSetup.printArea = `A1:F${nameRow}`;
 
-    const actFileLabel = data.ky?.loai_hoat_dong === 'tieng_anh' ? 'TIẾNG ANH' : 'CLB BÓNG BÀN';
+    const actFileLabel =
+        data.ky?.loai_hoat_dong === 'tieng_anh'
+            ? 'TIẾNG ANH'
+            : data.ky?.loai_hoat_dong === 'ai'
+            ? 'CLB AI'
+            : 'CLB BÓNG BÀN';
     const titleMonthMatch = String(data.ten_bang || '').match(/THÁNG\s*0?(\d{1,2})/i);
     const fileMonth = titleMonthMatch ? Number(titleMonthMatch[1]) : Number(data.ky?.thang) || '';
     const fileNamHoc = data.ky?.nam_hoc || '';
@@ -2317,7 +2354,7 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
     const namHoc = req.query.nam_hoc ? String(req.query.nam_hoc).trim() : systemNamHoc;
     const reqAct = req.query.loai_hoat_dong ? String(req.query.loai_hoat_dong).trim() : '';
     const activitiesToExport =
-        reqAct && ACTIVITY_CONFIG[reqAct] ? [reqAct] : ['bong_ban', 'tieng_anh'];
+        reqAct && ACTIVITY_CONFIG[reqAct] ? [reqAct] : ['bong_ban', 'tieng_anh', 'ai'];
 
     const [schoolInfo, settingsMap, allPeriods, allSheets] = await Promise.all([
         getSchoolInfoForRef(null),
@@ -2367,8 +2404,13 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
 
     activitiesToExport.forEach((act) => {
         const cfg = settingsMap[act] || ACTIVITY_CONFIG[act];
-        const actLabelUpper = act === 'bong_ban' ? 'CÂU LẠC BỘ BÓNG BÀN' : 'TIẾNG ANH NGƯỜI NƯỚC NGOÀI';
-        const tabName = act === 'bong_ban' ? 'BÓNG BÀN' : 'TIẾNG ANH';
+        const actLabelUpper =
+            act === 'bong_ban'
+                ? 'CÂU LẠC BỘ BÓNG BÀN'
+                : act === 'ai'
+                ? 'CÂU LẠC BỘ AI'
+                : 'TIẾNG ANH NGƯỜI NƯỚC NGOÀI';
+        const tabName = act === 'bong_ban' ? 'BÓNG BÀN' : act === 'ai' ? 'AI' : 'TIẾNG ANH';
 
         const byMonth = {};
         SCHOOL_MONTHS_LIST.forEach((m) => {
@@ -2409,7 +2451,7 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
             });
         });
 
-        const trichPct = Number(cfg.ty_le_trich ?? (act === 'bong_ban' ? 17 : 15));
+        const trichPct = Number(cfg.ty_le_trich ?? (act === 'tieng_anh' ? 15 : 17));
         const hoaDonPct = Number(cfg.ty_le_hoa_don ?? Math.round((100 - trichPct) * 100) / 100);
         const thuePct = Number(cfg.ty_le_thue_tndn ?? 2);
         const csvcPct = Number(cfg.ty_le_csvc ?? 5);
@@ -2596,8 +2638,8 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
     });
 
     const exportName =
-        activitiesToExport.length === 2
-            ? `Tong_hop_9_thang_Bong_ban_Tieng_Anh_${namHoc}.xlsx`
+        activitiesToExport.length > 1
+            ? `Tong_hop_9_thang_Bong_ban_Tieng_Anh_AI_${namHoc}.xlsx`
             : `Tong_hop_9_thang_${activitiesToExport[0]}_${namHoc}.xlsx`;
     return sendWorkbook(res, workbook, exportName);
 });
