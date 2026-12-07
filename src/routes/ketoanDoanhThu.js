@@ -1009,6 +1009,39 @@ function vnMoneyNumFmt(val = 0) {
     return '[>=1000000]0"."000"."000;[>=1000]0"."000;0';
 }
 
+function autoFitSheetColumns(sheet, headerRowIndex, dataStartRow, dataEndRow, colConfigs = []) {
+    const widths = colConfigs.map((cfg, idx) => {
+        const colNum = idx + 1;
+        let maxValLen = 0;
+        for (let r = dataStartRow; r <= dataEndRow; r += 1) {
+            const cell = sheet.getCell(r, colNum);
+            const raw = cell.value && typeof cell.value === 'object' ? cell.value.result : cell.value;
+            if (raw === null || raw === undefined || raw === '') continue;
+            const text =
+                typeof raw === 'number'
+                    ? Math.round(raw).toLocaleString('vi-VN')
+                    : String(raw).trim();
+            if (text.length > maxValLen) maxValLen = text.length;
+        }
+        const hdrText = String(sheet.getCell(headerRowIndex, colNum).value || '').trim();
+        const longestWord = hdrText.split(/\s+/).reduce((mx, w) => Math.max(mx, w.length), 0);
+        const hdrIdeal = cfg.singleLineHeader
+            ? hdrText.length + 3
+            : Math.max(longestWord + 3, Math.ceil(hdrText.length / 2.6) + 2);
+        const valIdeal = maxValLen > 0 ? maxValLen + 3.2 : cfg.min;
+        const w = Math.min(cfg.max, Math.max(cfg.min, valIdeal, Math.min(cfg.max, hdrIdeal)));
+        sheet.getColumn(colNum).width = w;
+        return w;
+    });
+    let maxLines = 2;
+    widths.forEach((w, idx) => {
+        const hdrText = String(sheet.getCell(headerRowIndex, idx + 1).value || '').trim();
+        const lines = Math.ceil(hdrText.length / Math.max(6, (w - 2) * 0.88));
+        if (lines > maxLines) maxLines = lines;
+    });
+    sheet.getRow(headerRowIndex).height = Math.max(32, Math.min(64, maxLines * 15 + 10));
+}
+
 async function sendFormattedWorkbook(res, workbook, filename) {
     workbook.eachSheet((ws) => {
         ws.eachRow({ includeEmpty: false }, (row) => {
@@ -1102,11 +1135,11 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
             'SL HS THAM GIA BÁN TRÚ',
             'GVCN (PHỤ CẤP)',
             `CHI THEO SL HS BÁN TRÚ (${donGiaHs.toLocaleString('vi-VN')}Đ/HS/THÁNG)`,
-            'GHI CHÚ',
             'SỐ TIỀN LÃNH',
             'SỐ TÀI KHOẢN NGƯỜI THỤ HƯỞNG',
+            'GHI CHÚ',
         ];
-        sheet.getRow(headerRowIdx).height = 34;
+        sheet.getRow(headerRowIdx).height = 54;
         for (let c = 1; c <= 9; c += 1) {
             const cell = sheet.getCell(headerRowIdx, c);
             cell.font = { bold: true, size: 11, color: { argb: 'FF000000' } };
@@ -1146,29 +1179,29 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 soHs,
                 tienGvcn,
                 { formula: `D${rn}*${donGiaHs}`, result: tienTheoHs },
-                String(r.ghi_chu || '').trim(),
                 { formula: `E${rn}+F${rn}`, result: soTienLanh },
                 String(r.so_tai_khoan || '').trim(),
+                String(r.ghi_chu || '').trim(),
             ];
 
             for (let c = 1; c <= 9; c += 1) {
                 const cell = sheet.getCell(rn, c);
-                cell.font = { size: 11, bold: c === 8 };
+                cell.font = { size: 11, bold: c === 7 };
                 cell.border = {
                     top: { style: 'thin' },
                     left: { style: 'thin' },
                     bottom: { style: 'thin' },
                     right: { style: 'thin' },
                 };
-                if (c === 1 || c === 3 || c === 9) {
+                if (c === 1 || c === 3 || c === 8) {
                     cell.alignment = { horizontal: 'center', vertical: 'middle' };
-                } else if (c === 2 || c === 7) {
-                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 7 };
+                } else if (c === 2 || c === 9) {
+                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 9 };
                 } else {
                     cell.alignment = { horizontal: 'right', vertical: 'middle' };
                     cell.numFmt = '#,##0';
                 }
-                if (c === 9) cell.numFmt = '@';
+                if (c === 8) cell.numFmt = '@';
             }
         });
 
@@ -1186,10 +1219,10 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell(totalRow, 6).value = rawRows.length
             ? { formula: `SUM(F${startDataRow}:F${lastDataRow})`, result: tongTheoHs }
             : 0;
-        sheet.getCell(totalRow, 7).value = '';
-        sheet.getCell(totalRow, 8).value = rawRows.length
-            ? { formula: `SUM(H${startDataRow}:H${lastDataRow})`, result: tongLanh }
+        sheet.getCell(totalRow, 7).value = rawRows.length
+            ? { formula: `SUM(G${startDataRow}:G${lastDataRow})`, result: tongLanh }
             : 0;
+        sheet.getCell(totalRow, 8).value = '';
         sheet.getCell(totalRow, 9).value = '';
 
         for (let c = 1; c <= 9; c += 1) {
@@ -1202,9 +1235,9 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 bottom: { style: 'double' },
                 right: { style: 'thin' },
             };
-            if (c <= 3 || c === 9) {
+            if (c <= 3 || c === 8) {
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
-            } else if (c === 4 || c === 5 || c === 6 || c === 8) {
+            } else if (c === 4 || c === 5 || c === 6 || c === 7) {
                 cell.alignment = { horizontal: 'right', vertical: 'middle' };
                 cell.numFmt = '#,##0';
             } else {
@@ -1247,9 +1280,17 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell(sigNameRow, 6).font = { bold: true, size: 11 };
         sheet.getCell(sigNameRow, 6).alignment = { horizontal: 'center', vertical: 'middle' };
 
-        [6, 26, 9, 14, 16, 20, 18, 17, 20].forEach((w, i) => {
-            sheet.getColumn(i + 1).width = w;
-        });
+        autoFitSheetColumns(sheet, headerRowIdx, startDataRow, totalRow, [
+            { min: 5.5, max: 7, singleLineHeader: true },
+            { min: 20, max: 30, singleLineHeader: true },
+            { min: 7.5, max: 10, singleLineHeader: true },
+            { min: 11, max: 15 },
+            { min: 13, max: 16 },
+            { min: 16, max: 22 },
+            { min: 13, max: 17 },
+            { min: 15, max: 20 },
+            { min: 11, max: 22 },
+        ]);
         sheet.pageSetup.printArea = `A1:I${sigNameRow}`;
 
         return sendFormattedWorkbook(
@@ -1370,11 +1411,11 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
             'HỌ VÀ TÊN',
             'NHIỆM VỤ',
             'HỆ SỐ',
-            'GHI CHÚ',
             'SỐ TIỀN (VNĐ)',
             'SỐ TÀI KHOẢN',
+            'GHI CHÚ',
         ];
-        sheet.getRow(headerRowIdx).height = 26;
+        sheet.getRow(headerRowIdx).height = 34;
         for (let c = 1; c <= 7; c += 1) {
             const cell = sheet.getCell(headerRowIdx, c);
             cell.font = { bold: true, size: 11, color: { argb: 'FF000000' } };
@@ -1397,7 +1438,7 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
 
             const formula =
                 idx === 0 && activeMembers.length > 1
-                    ? `IF($C$9>0,$C$9-SUM(F${firstRow + 1}:F${lastRow}),0)`
+                    ? `IF($C$9>0,$C$9-SUM(E${firstRow + 1}:E${lastRow}),0)`
                     : `IF($F$6>0,ROUND($C$9*D${rn}/$F$6,0),0)`;
 
             sheet.getRow(rn).height = 22;
@@ -1406,30 +1447,30 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 String(m.ho_ten || '').trim(),
                 String(m.nhiem_vu || '').trim(),
                 hs,
-                String(m.ghi_chu || '').trim(),
                 { formula, result: soTien },
                 String(m.so_tai_khoan || '').trim(),
+                String(m.ghi_chu || '').trim(),
             ];
 
             for (let c = 1; c <= 7; c += 1) {
                 const cell = sheet.getCell(rn, c);
-                cell.font = { size: 11, bold: c === 2 || c === 6 };
+                cell.font = { size: 11, bold: c === 2 || c === 5 };
                 cell.border = {
                     top: { style: 'thin' },
                     left: { style: 'thin' },
                     bottom: { style: 'thin' },
                     right: { style: 'thin' },
                 };
-                if (c === 1 || c === 3 || c === 4 || c === 7) {
+                if (c === 1 || c === 3 || c === 4 || c === 6) {
                     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: c === 3 };
-                } else if (c === 6) {
+                } else if (c === 5) {
                     cell.alignment = { horizontal: 'right', vertical: 'middle' };
                     cell.numFmt = '#,##0';
                 } else {
-                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 5 };
+                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 7 };
                 }
                 if (c === 4) cell.numFmt = '#,##0.0';
-                if (c === 7) cell.numFmt = '@';
+                if (c === 6) cell.numFmt = '@';
             }
         });
 
@@ -1440,10 +1481,10 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell(sumRow, 4).value = activeMembers.length
             ? { formula: `SUM(D${firstRow}:D${lastRow})`, result: tongHeSo }
             : 0;
-        sheet.getCell(sumRow, 5).value = '';
-        sheet.getCell(sumRow, 6).value = activeMembers.length
-            ? { formula: `SUM(F${firstRow}:F${lastRow})`, result: tongTienChi }
+        sheet.getCell(sumRow, 5).value = activeMembers.length
+            ? { formula: `SUM(E${firstRow}:E${lastRow})`, result: tongTienChi }
             : 0;
+        sheet.getCell(sumRow, 6).value = '';
         sheet.getCell(sumRow, 7).value = '';
 
         for (let c = 1; c <= 7; c += 1) {
@@ -1456,9 +1497,9 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 bottom: { style: 'double' },
                 right: { style: 'thin' },
             };
-            if (c <= 3 || c === 4 || c === 7) {
+            if (c <= 3 || c === 4 || c === 6) {
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
-            } else if (c === 6) {
+            } else if (c === 5) {
                 cell.alignment = { horizontal: 'right', vertical: 'middle' };
                 cell.numFmt = '#,##0';
             } else {
@@ -1502,9 +1543,15 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell(sigNameRow, 5).font = { bold: true, size: 11 };
         sheet.getCell(sigNameRow, 5).alignment = { horizontal: 'center', vertical: 'middle' };
 
-        [6, 28, 26, 11, 20, 18, 20].forEach((w, i) => {
-            sheet.getColumn(i + 1).width = w;
-        });
+        autoFitSheetColumns(sheet, headerRowIdx, firstRow, sumRow, [
+            { min: 5.5, max: 7, singleLineHeader: true },
+            { min: 20, max: 30, singleLineHeader: true },
+            { min: 16, max: 28, singleLineHeader: true },
+            { min: 9, max: 11, singleLineHeader: true },
+            { min: 14, max: 18 },
+            { min: 15, max: 20 },
+            { min: 11, max: 22 },
+        ]);
         sheet.pageSetup.printArea = `A1:G${sigNameRow}`;
 
         return sendFormattedWorkbook(
@@ -1625,7 +1672,7 @@ router.post('/doanh-thu/tong-hop/xuat-excel', ketoanOrAdmin, async (req, res) =>
         sheet.mergeCells('I7:K7');
 
         for (let r = 7; r <= 8; r += 1) {
-            sheet.getRow(r).height = r === 7 ? 24 : 26;
+            sheet.getRow(r).height = r === 7 ? 32 : 38;
             for (let c = 1; c <= 14; c += 1) {
                 const cell = sheet.getCell(r, c);
                 cell.font = { bold: true, size: 10, color: { argb: 'FF000000' } };

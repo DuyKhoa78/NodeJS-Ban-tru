@@ -3243,13 +3243,13 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
 
         const firstCatColLetter = getExcelColLetter(3);
         const lastCatColLetter = getExcelColLetter(2 + danhMucColumns.length);
-        const totalColIdx = 2 + danhMucColumns.length + 2;
+        const totalColIdx = 2 + danhMucColumns.length + 1;
         const totalColLetter = getExcelColLetter(totalColIdx);
 
         // 2. Header bảng
         const headerValues = ['STT', 'HỌ VÀ TÊN'];
         danhMucColumns.forEach((c) => headerValues.push(c.ten_khoan_chi));
-        headerValues.push('GHI CHÚ', 'TỔNG CỘNG', 'TÀI KHOẢN');
+        headerValues.push('TỔNG CỘNG', 'TÀI KHOẢN', 'GHI CHÚ');
 
         const headerRow = ws.addRow(headerValues);
         const maxHeaderLen = headerValues.reduce((mx, v) => Math.max(mx, String(v || '').length), 0);
@@ -3285,12 +3285,12 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
             grandTotal += rowItem.rowTotal;
             const cleanStk = (rowItem.so_tai_khoan && rowItem.so_tai_khoan !== '-' && rowItem.so_tai_khoan !== '—') ? String(rowItem.so_tai_khoan) : '';
             const cleanGhiChu = (rowItem.ghi_chu && rowItem.ghi_chu !== '-' && rowItem.ghi_chu !== '—') ? String(rowItem.ghi_chu) : '';
-            rowValues.push(cleanGhiChu);
             rowValues.push({
                 formula: `SUM(${firstCatColLetter}${rNum}:${lastCatColLetter}${rNum})`,
                 result: rowItem.rowTotal > 0 ? rowItem.rowTotal : null,
             });
             rowValues.push(cleanStk);
+            rowValues.push(cleanGhiChu);
 
             const row = ws.addRow(rowValues);
             row.height = 24;
@@ -3304,10 +3304,10 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
                     right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
                 };
 
-                if (colNum === 1 || colNum === totalColCount) {
+                if (colNum === 1 || colNum === totalColCount - 1) {
                     cell.alignment = { vertical: 'middle', horizontal: 'center' };
-                    if (colNum === totalColCount) cell.numFmt = '@';
-                } else if (colNum === 2 || colNum === 2 + danhMucColumns.length + 1) {
+                    if (colNum === totalColCount - 1) cell.numFmt = '@';
+                } else if (colNum === 2 || colNum === totalColCount) {
                     cell.alignment = { vertical: 'middle', horizontal: 'left' };
                 } else if ((colNum >= 3 && colNum <= 2 + danhMucColumns.length) || colNum === totalColIdx) {
                     cell.alignment = { vertical: 'middle', horizontal: 'right' };
@@ -3329,11 +3329,11 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
             });
         });
         totalRowValues.push(
-            '',
             {
                 formula: `SUM(${totalColLetter}${startDataRowIndex}:${totalColLetter}${endDataRowIndex})`,
                 result: grandTotal > 0 ? grandTotal : null,
             },
+            '',
             ''
         );
 
@@ -3416,18 +3416,83 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
         ws.mergeCells(signNameRow.number, gDocStartCol, signNameRow.number, totalColCount);
         signNameRow.getCell(gDocStartCol).alignment = { vertical: 'middle', horizontal: 'center' };
 
-        // Widths
-        ws.columns = [
-            { width: 6 },
-            { width: 26 },
-            ...danhMucColumns.map((c) => {
-                const len = String(c.ten_khoan_chi || '').length;
-                return { width: len > 26 ? 21 : 18 };
-            }),
-            { width: 22 },
-            { width: 19 },
-            { width: 18 },
+        // Auto-fit độ rộng từng cột vừa khít với số tiền, nội dung và tiêu đề
+        const calcFittedColWidth = (colIndex, headerText, valuesList, { minW = 10, maxW = 24, isText = false } = {}) => {
+            let maxValLen = 0;
+            valuesList.forEach((v) => {
+                if (v === null || v === undefined || v === '') return;
+                if (typeof v === 'number') {
+                    const formatted = Math.round(v).toLocaleString('vi-VN');
+                    if (formatted.length > maxValLen) maxValLen = formatted.length;
+                } else {
+                    const s = String(v).trim();
+                    if (s.length > maxValLen) maxValLen = s.length;
+                }
+            });
+            const hdr = String(headerText || '').trim();
+            const longestWord = hdr
+                .split(/\s+/)
+                .reduce((mx, w) => Math.max(mx, w.length), 0);
+            const hdrIdeal = isText
+                ? Math.min(maxW, hdr.length + 3)
+                : Math.min(maxW, Math.max(longestWord + 3, Math.ceil(hdr.length / 2.8) + 2));
+            const valIdeal = maxValLen > 0 ? maxValLen + 3.2 : minW;
+            return Math.min(maxW, Math.max(minW, valIdeal, hdrIdeal));
+        };
+
+        const colWidths = [
+            { width: 5.5 },
+            {
+                width: calcFittedColWidth(
+                    2,
+                    'HỌ VÀ TÊN',
+                    exportRows.map((r) => r.ho_ten),
+                    { minW: 20, maxW: 30, isText: true }
+                ),
+            },
+            ...danhMucColumns.map((c, cIdx) => ({
+                width: calcFittedColWidth(
+                    3 + cIdx,
+                    c.ten_khoan_chi,
+                    [...exportRows.map((r) => r.ctMap[c.ma_khoan_chi] || 0), colSums[cIdx]],
+                    { minW: 11, maxW: 18 }
+                ),
+            })),
+            {
+                width: calcFittedColWidth(
+                    totalColIdx,
+                    'TỔNG CỘNG',
+                    [...exportRows.map((r) => r.rowTotal), grandTotal],
+                    { minW: 13, maxW: 19 }
+                ),
+            },
+            {
+                width: calcFittedColWidth(
+                    totalColCount - 1,
+                    'TÀI KHOẢN',
+                    exportRows.map((r) => r.so_tai_khoan),
+                    { minW: 14, maxW: 20, isText: true }
+                ),
+            },
+            {
+                width: calcFittedColWidth(
+                    totalColCount,
+                    'GHI CHÚ',
+                    exportRows.map((r) => (r.ghi_chu && r.ghi_chu !== '-' && r.ghi_chu !== '—' ? r.ghi_chu : '')),
+                    { minW: 12, maxW: 24, isText: true }
+                ),
+            },
         ];
+        ws.columns = colWidths;
+
+        // Tính lại chiều cao dòng tiêu đề vừa khít sau khi auto-fit bề rộng cột
+        let maxHeaderLines = 2;
+        headerValues.forEach((hdrText, idx) => {
+            const w = Math.max(8, (colWidths[idx]?.width || 14) - 2);
+            const lines = Math.ceil(String(hdrText || '').trim().length / (w * 0.88));
+            if (lines > maxHeaderLines) maxHeaderLines = lines;
+        });
+        headerRow.height = Math.max(36, Math.min(72, maxHeaderLines * 15 + 10));
 
         const safeKyAscii = String(ky.ten_ky || `Ky_${ky.id}`)
             .normalize('NFD')
