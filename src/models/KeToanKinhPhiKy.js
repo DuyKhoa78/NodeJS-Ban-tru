@@ -13,6 +13,7 @@ const KeToanKinhPhiKy = sequelize.define('KeToanKinhPhiKy', {
   tu_ngay: { type: DataTypes.DATEONLY, allowNull: true },
   den_ngay: { type: DataTypes.DATEONLY, allowNull: true },
   so_hs_thu_cong: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  doanh_thu_thu_cong: { type: DataTypes.DECIMAL(15, 2), allowNull: false, defaultValue: 0 },
   ngay_hoa_don: { type: DataTypes.DATEONLY, allowNull: true },
   don_gia: { type: DataTypes.DECIMAL(15, 2), allowNull: false, defaultValue: 0 },
   ty_le_trich: { type: DataTypes.DECIMAL(7, 4), allowNull: false, defaultValue: 0 },

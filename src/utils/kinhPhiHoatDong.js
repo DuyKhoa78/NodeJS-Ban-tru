@@ -65,11 +65,15 @@ function buildSourceSignature(row) {
 function calculatePeriodSummary(period, transactions = [], actualPayout = 0) {
   const unitFee = asMoney(period.don_gia);
   const manualStudents = Math.max(0, Math.round(Number(period.so_hs_thu_cong) || 0));
+  const manualRevenue = Math.max(0, asMoney(period.doanh_thu_thu_cong));
   const hasTransactions = manualStudents === 0 && Array.isArray(transactions) && transactions.length > 0;
 
-  const revenue = hasTransactions
-    ? transactions.reduce((sum, row) => sum + asMoney(row.so_tien), 0)
-    : asMoney(manualStudents * unitFee);
+  const revenue =
+    manualRevenue > 0
+      ? manualRevenue
+      : hasTransactions
+      ? transactions.reduce((sum, row) => sum + asMoney(row.so_tien), 0)
+      : asMoney(manualStudents * unitFee);
   const uniqueStudents = hasTransactions
     ? new Set(transactions.map((row) => String(row.ma_hoc_sinh || '').trim()).filter(Boolean)).size
     : manualStudents;

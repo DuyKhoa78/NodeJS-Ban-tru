@@ -190,6 +190,7 @@ function periodPayload(body, user, defaults = {}) {
         tu_ngay: normalizeDate(value('tu_ngay')) || null,
         den_ngay: normalizeDate(value('den_ngay')) || null,
         so_hs_thu_cong: Math.max(0, Math.round(Number(value('so_hs_thu_cong')) || 0)),
+        doanh_thu_thu_cong: Math.max(0, asMoney(value('doanh_thu_thu_cong'))),
         ngay_hoa_don: normalizeDate(value('ngay_hoa_don')) || null,
         don_gia: Number(value('don_gia')) || 0,
         ty_le_trich: Number(value('ty_le_trich')) || 0,
@@ -394,6 +395,7 @@ async function ensureThietLapTable() {
       );
       ALTER TABLE "core_ke_toan_kinh_phi_ky"
         ADD COLUMN IF NOT EXISTS "so_hs_thu_cong" INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS "doanh_thu_thu_cong" NUMERIC(15,2) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS "ngay_hoa_don" DATE,
         ADD COLUMN IF NOT EXISTS "ky_quyet_toan" INTEGER,
         ADD COLUMN IF NOT EXISTS "dot_thu" INTEGER NOT NULL DEFAULT 1;
@@ -1044,6 +1046,9 @@ router.patch('/ky/:id/nhap-nhanh', financeOnly, async (req, res) => {
             return res.status(400).json({ ok: false, error: 'Số lượng học sinh phải lớn hơn 0' });
         }
         updates.so_hs_thu_cong = hs;
+    }
+    if (req.body.doanh_thu_thu_cong !== undefined) {
+        updates.doanh_thu_thu_cong = Math.max(0, asMoney(req.body.doanh_thu_thu_cong));
     }
     if (req.body.ghi_chu !== undefined) {
         updates.ghi_chu = String(req.body.ghi_chu || '').trim();
@@ -2699,7 +2704,9 @@ router.get('/bang-tinh/xuat', financeOnly, async (req, res) => {
         sheet.getRow(rIdx).values = [
             code,
             th.so_hoc_sinh,
-            { formula: `B${rIdx}*${Number(row.don_gia) || 0}`, result: th.doanh_thu },
+            Number(row.doanh_thu_thu_cong) > 0
+                ? th.doanh_thu
+                : { formula: `B${rIdx}*${Number(row.don_gia) || 0}`, result: th.doanh_thu },
             { formula: `ROUND(C${rIdx}*${Number(row.ty_le_trich) || 0}/100,0)`, result: th.trich_giu_lai },
             { formula: `C${rIdx}-D${rIdx}`, result: th.hoa_don },
             { formula: `ROUND(C${rIdx}*${Number(row.ty_le_thue_tndn) || 0}/100,0)`, result: th.thue_tndn },

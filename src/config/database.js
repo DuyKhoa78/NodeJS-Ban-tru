@@ -14,11 +14,11 @@ const sequelize = new Sequelize(databaseUrl, {
   },
   logging: process.env.NODE_ENV === 'development' ? console.log : false,
   pool: {
-    max: 20,       // Đủ phục vụ cùng lúc toàn bộ giáo viên thao tác mà không bị nghẽn kết nối
-    min: 4,        // Giữ sẵn 4 kết nối warm
+    max: parseInt(process.env.DB_POOL_MAX || (process.env.NODE_ENV === 'production' ? '8' : '4'), 10),
+    min: 0,        // Không giữ kết nối idle để tránh vượt giới hạn pool_size: 15 của Supabase session mode
     acquire: 20000,
-    idle: 30000,   // Giữ kết nối 30s
-    evict: 10000,
+    idle: 10000,   // Trả kết nối về pool sau 10s nhàn rỗi
+    evict: 5000,
   },
   timezone: 'Asia/Ho_Chi_Minh',
 });
