@@ -108,6 +108,11 @@ const KeToanDoanhThuNamHoc = require('./KeToanDoanhThuNamHoc');
 const KeToanDoanhThuThang = require('./KeToanDoanhThuThang');
 const KeToanBqlThanhVien = require('./KeToanBqlThanhVien');
 const KeToanGvcnLop = require('./KeToanGvcnLop');
+const KeToanKinhPhiKy = require('./KeToanKinhPhiKy');
+const KeToanKinhPhiKhoanThu = require('./KeToanKinhPhiKhoanThu');
+const KeToanKinhPhiBangChi = require('./KeToanKinhPhiBangChi');
+const KeToanKinhPhiNguoiNhan = require('./KeToanKinhPhiNguoiNhan');
+const KeToanKinhPhiThietLap = require('./KeToanKinhPhiThietLap');
 
 KeToanKyTongHop.hasMany(KeToanNguoiNhan, { foreignKey: 'ky_id', as: 'danh_sach_nguoi_nhan' });
 KeToanNguoiNhan.belongsTo(KeToanKyTongHop, { foreignKey: 'ky_id', as: 'ky_tong_hop' });
@@ -122,6 +127,14 @@ KeToanDanhMucKhoanChi.hasMany(KeToanChiTietKhoanChi, { foreignKey: 'khoan_chi_id
 
 KeToanKyTongHop.hasMany(KeToanThanhToanChiTiet, { foreignKey: 'ky_id', as: 'lich_su_thanh_toan' });
 KeToanNguoiNhan.hasMany(KeToanThanhToanChiTiet, { foreignKey: 'nguoi_nhan_id', as: 'lich_su_thanh_toan' });
+
+// ─── Kế toán: Kinh phí CLB Bóng bàn & Tiếng Anh ─────────────────────────────
+KeToanKinhPhiKy.hasMany(KeToanKinhPhiKhoanThu, { foreignKey: 'ky_id', as: 'khoan_thu' });
+KeToanKinhPhiKhoanThu.belongsTo(KeToanKinhPhiKy, { foreignKey: 'ky_id', as: 'ky' });
+KeToanKinhPhiKy.hasMany(KeToanKinhPhiBangChi, { foreignKey: 'ky_id', as: 'bang_chi' });
+KeToanKinhPhiBangChi.belongsTo(KeToanKinhPhiKy, { foreignKey: 'ky_id', as: 'ky' });
+KeToanKinhPhiBangChi.hasMany(KeToanKinhPhiNguoiNhan, { foreignKey: 'bang_chi_id', as: 'nguoi_nhan' });
+KeToanKinhPhiNguoiNhan.belongsTo(KeToanKinhPhiBangChi, { foreignKey: 'bang_chi_id', as: 'bang_chi' });
 
 // ─── Thực đơn bán trú ───────────────────────────────────────────────────────
 ThucDon.belongsTo(StaffUser, { foreignKey: 'nguoi_cap_nhat_id', as: 'nguoi_cap_nhat' });
@@ -163,4 +176,9 @@ module.exports = {
   KeToanDoanhThuThang,
   KeToanBqlThanhVien,
   KeToanGvcnLop,
+  KeToanKinhPhiKy,
+  KeToanKinhPhiKhoanThu,
+  KeToanKinhPhiBangChi,
+  KeToanKinhPhiNguoiNhan,
+  KeToanKinhPhiThietLap,
 };

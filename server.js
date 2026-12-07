@@ -20,6 +20,7 @@ const quanliRoutes = require('./src/routes/quanli');
 const nghiepvuRoutes = require('./src/routes/nghiepvu');
 const ketoanRoutes = require('./src/routes/ketoan');
 const ketoanDoanhThuRoutes = require('./src/routes/ketoanDoanhThu');
+const kinhPhiHoatDongRoutes = require('./src/routes/kinhPhiHoatDong');
 const thucdonRoutes = require('./src/routes/thucdon');
 
 const app = express();
@@ -106,8 +107,8 @@ const authLimiter = rateLimit({
 app.use('/api/', generalApiLimiter);
 app.use(['/login', '/login/', '/api/login', '/api/auth/login', '/api/profile/send-otp/'], authLimiter);
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ─── Phục vụ file tĩnh (Ảnh thẻ học sinh, uploads) ──────────────────────────────
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -132,6 +133,7 @@ app.use('/', nghiepvuRoutes);
 app.use('/', thucdonRoutes);
 app.use('/api/ketoan', ketoanRoutes);
 app.use('/api/ketoan', ketoanDoanhThuRoutes);
+app.use('/api/ketoan/kinh-phi-hoat-dong', kinhPhiHoatDongRoutes);
 
 // ─── Health check / Root ──────────────────────────────────────────────────────
 app.get('/', (req, res) => {

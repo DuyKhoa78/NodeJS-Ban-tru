@@ -40,6 +40,14 @@ const MODEL_NAMES = [
   'KeToanChiTietKhoanChi',
   'KeToanThanhToanChiTiet',
   'KeToanLichSuThietLap',
+  'KeToanDoanhThuNamHoc',
+  'KeToanDoanhThuThang',
+  'KeToanBqlThanhVien',
+  'KeToanGvcnLop',
+  'KeToanKinhPhiKy',
+  'KeToanKinhPhiKhoanThu',
+  'KeToanKinhPhiBangChi',
+  'KeToanKinhPhiNguoiNhan',
 ];
 
 async function runBackup() {

@@ -722,6 +722,207 @@ const migrations = [
         console.warn('Migration 20261206_sync_gvcn_2026_2027_bank_accounts_v2 warning:', err.message);
       }
     }
+  },
+  {
+    id: '20261206_create_ke_toan_kinh_phi_hoat_dong',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_kinh_phi_ky" (
+          "id" SERIAL PRIMARY KEY,
+          "nam_hoc" VARCHAR(20) NOT NULL,
+          "loai_hoat_dong" VARCHAR(30) NOT NULL,
+          "ten_dot" VARCHAR(255) NOT NULL,
+          "thang" INTEGER,
+          "nam" INTEGER,
+          "tu_ngay" DATE,
+          "den_ngay" DATE,
+          "don_gia" NUMERIC(15,2) NOT NULL DEFAULT 0,
+          "ty_le_trich" NUMERIC(7,4) NOT NULL DEFAULT 0,
+          "ty_le_hoa_don" NUMERIC(7,4) NOT NULL DEFAULT 0,
+          "ty_le_thue_tndn" NUMERIC(7,4) NOT NULL DEFAULT 2,
+          "ty_le_csvc" NUMERIC(7,4) NOT NULL DEFAULT 5,
+          "tien_to_truong" NUMERIC(15,2) NOT NULL DEFAULT 500000,
+          "tien_gvcn" NUMERIC(15,2) NOT NULL DEFAULT 4200000,
+          "trang_thai" VARCHAR(20) NOT NULL DEFAULT 'nhap',
+          "ngay_chot" TIMESTAMPTZ,
+          "nguoi_chot_id" INTEGER,
+          "nguoi_chot_ten" VARCHAR(255),
+          "ghi_chu" TEXT,
+          "created_by_id" INTEGER,
+          "created_by_name" VARCHAR(255),
+          "updated_by_id" INTEGER,
+          "updated_by_name" VARCHAR(255),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          CHECK ("loai_hoat_dong" IN ('bong_ban', 'tieng_anh')),
+          CHECK ("trang_thai" IN ('nhap', 'da_chot'))
+        );
+        CREATE INDEX IF NOT EXISTS "idx_kt_kphd_ky_filter"
+          ON "core_ke_toan_kinh_phi_ky" ("nam_hoc", "loai_hoat_dong", "nam", "thang");
+
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_kinh_phi_khoan_thu" (
+          "id" SERIAL PRIMARY KEY,
+          "ky_id" INTEGER NOT NULL REFERENCES "core_ke_toan_kinh_phi_ky"("id") ON DELETE CASCADE,
+          "ma_hoc_sinh" VARCHAR(50) NOT NULL,
+          "ho_ten" VARCHAR(255) NOT NULL,
+          "lop" VARCHAR(30),
+          "ngay_thu" DATE NOT NULL,
+          "so_chung_tu" VARCHAR(100),
+          "so_tien" NUMERIC(15,2) NOT NULL,
+          "hinh_thuc_thu" VARCHAR(100),
+          "nguon_file" VARCHAR(255),
+          "nguon_sheet" VARCHAR(255),
+          "dong_nguon" INTEGER,
+          "chu_ky_nguon" VARCHAR(64) NOT NULL,
+          "ghi_chu" TEXT,
+          "created_by_id" INTEGER,
+          "created_by_name" VARCHAR(255),
+          "updated_by_id" INTEGER,
+          "updated_by_name" VARCHAR(255),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE ("ky_id", "chu_ky_nguon")
+        );
+        CREATE INDEX IF NOT EXISTS "idx_kt_kphd_thu_hs" ON "core_ke_toan_kinh_phi_khoan_thu" ("ky_id", "ma_hoc_sinh");
+        CREATE INDEX IF NOT EXISTS "idx_kt_kphd_thu_ngay" ON "core_ke_toan_kinh_phi_khoan_thu" ("ngay_thu");
+
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_kinh_phi_bang_chi" (
+          "id" SERIAL PRIMARY KEY,
+          "ky_id" INTEGER NOT NULL REFERENCES "core_ke_toan_kinh_phi_ky"("id") ON DELETE CASCADE,
+          "loai_bang" VARCHAR(30) NOT NULL DEFAULT 'bql',
+          "ten_bang" VARCHAR(500) NOT NULL,
+          "ngay_lap" DATE,
+          "trang_thai" VARCHAR(20) NOT NULL DEFAULT 'nhap',
+          "tong_tien" NUMERIC(15,2) NOT NULL DEFAULT 0,
+          "ghi_chu" TEXT,
+          "ngay_chot" TIMESTAMPTZ,
+          "nguoi_chot_id" INTEGER,
+          "nguoi_chot_ten" VARCHAR(255),
+          "created_by_id" INTEGER,
+          "created_by_name" VARCHAR(255),
+          "updated_by_id" INTEGER,
+          "updated_by_name" VARCHAR(255),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          CHECK ("loai_bang" IN ('bql', 'to_truong', 'khac')),
+          CHECK ("trang_thai" IN ('nhap', 'da_chot'))
+        );
+        CREATE INDEX IF NOT EXISTS "idx_kt_kphd_bang_chi" ON "core_ke_toan_kinh_phi_bang_chi" ("ky_id", "loai_bang");
+
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_kinh_phi_nguoi_nhan" (
+          "id" SERIAL PRIMARY KEY,
+          "bang_chi_id" INTEGER NOT NULL REFERENCES "core_ke_toan_kinh_phi_bang_chi"("id") ON DELETE CASCADE,
+          "stt" INTEGER NOT NULL DEFAULT 1,
+          "ma_nhan_su" VARCHAR(50),
+          "ho_ten" VARCHAR(255) NOT NULL,
+          "nhiem_vu" VARCHAR(255),
+          "so_tai_khoan" VARCHAR(100),
+          "he_so" NUMERIC(10,4) NOT NULL DEFAULT 0,
+          "ngay_cong_chuan" NUMERIC(10,2),
+          "ngay_huong" NUMERIC(10,2),
+          "tien_dieu_chinh" NUMERIC(15,2) NOT NULL DEFAULT 0,
+          "so_tien" NUMERIC(15,2) NOT NULL DEFAULT 0,
+          "ghi_chu" TEXT,
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS "idx_kt_kphd_nguoi_nhan" ON "core_ke_toan_kinh_phi_nguoi_nhan" ("bang_chi_id", "stt");
+      `).catch(err => {
+        console.warn('Migration 20261206_create_ke_toan_kinh_phi_hoat_dong warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261207_create_ke_toan_kinh_phi_thiet_lap',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        CREATE TABLE IF NOT EXISTS "core_ke_toan_kinh_phi_thiet_lap" (
+          "id" SERIAL PRIMARY KEY,
+          "nam_hoc" VARCHAR(20) NOT NULL,
+          "loai_hoat_dong" VARCHAR(30) NOT NULL,
+          "don_gia" NUMERIC(15,2) NOT NULL DEFAULT 90000,
+          "ty_le_trich" NUMERIC(7,4) NOT NULL DEFAULT 17,
+          "ty_le_hoa_don" NUMERIC(7,4) NOT NULL DEFAULT 83,
+          "ty_le_thue_tndn" NUMERIC(7,4) NOT NULL DEFAULT 2,
+          "ty_le_csvc" NUMERIC(7,4) NOT NULL DEFAULT 5,
+          "tien_to_truong" NUMERIC(15,2) NOT NULL DEFAULT 500000,
+          "tien_gvcn" NUMERIC(15,2) NOT NULL DEFAULT 4200000,
+          "updated_by_id" INTEGER,
+          "updated_by_name" VARCHAR(255),
+          "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          "updated_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE ("nam_hoc", "loai_hoat_dong"),
+          CHECK ("loai_hoat_dong" IN ('bong_ban', 'tieng_anh'))
+        );
+      `).catch(err => {
+        console.warn('Migration 20261207_create_ke_toan_kinh_phi_thiet_lap warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261207_add_slhs_and_ngay_hd_to_kinh_phi_ky',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_ke_toan_kinh_phi_ky"
+          ADD COLUMN IF NOT EXISTS "so_hs_thu_cong" INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS "ngay_hoa_don" DATE;
+      `).catch(err => {
+        console.warn('Migration 20261207_add_slhs_and_ngay_hd_to_kinh_phi_ky warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261207_add_excel_fields_to_kinh_phi',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_ke_toan_kinh_phi_ky"
+          ADD COLUMN IF NOT EXISTS "ky_quyet_toan" INTEGER,
+          ADD COLUMN IF NOT EXISTS "dot_thu" INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE "core_ke_toan_kinh_phi_thiet_lap"
+          ADD COLUMN IF NOT EXISTS "so_lop_gvcn" INTEGER NOT NULL DEFAULT 28,
+          ADD COLUMN IF NOT EXISTS "muc_gvcn_lop" NUMERIC(15,2) NOT NULL DEFAULT 150000;
+      `).catch(err => {
+        console.warn('Migration 20261207_add_excel_fields_to_kinh_phi warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261207_add_slhs_and_ngay_hd_to_kinh_phi_ky',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_ke_toan_kinh_phi_ky"
+          ADD COLUMN IF NOT EXISTS "so_hs_thu_cong" INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS "ngay_hoa_don" DATE;
+      `).catch(err => {
+        console.warn('Migration 20261207_add_slhs_and_ngay_hd_to_kinh_phi_ky warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261207_add_excel_fields_to_kinh_phi',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_ke_toan_kinh_phi_ky"
+          ADD COLUMN IF NOT EXISTS "ky_quyet_toan" INTEGER,
+          ADD COLUMN IF NOT EXISTS "dot_thu" INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE "core_ke_toan_kinh_phi_thiet_lap"
+          ADD COLUMN IF NOT EXISTS "so_lop_gvcn" INTEGER NOT NULL DEFAULT 28,
+          ADD COLUMN IF NOT EXISTS "muc_gvcn_lop" NUMERIC(15,2) NOT NULL DEFAULT 150000;
+      `).catch(err => {
+        console.warn('Migration 20261207_add_excel_fields_to_kinh_phi warning:', err.message);
+      });
+    }
+  },
+  {
+    id: '20261207_add_danh_sach_ky_id_to_bang_chi',
+    up: async (sequelize) => {
+      await sequelize.query(`
+        ALTER TABLE "core_ke_toan_kinh_phi_bang_chi"
+          ADD COLUMN IF NOT EXISTS "danh_sach_ky_id" JSONB;
+      `).catch(err => {
+        console.warn('Migration 20261207_add_danh_sach_ky_id_to_bang_chi warning:', err.message);
+      });
+    }
   }
 ];
 
