@@ -3252,7 +3252,9 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
         headerValues.push('GHI CHÚ', 'TỔNG CỘNG', 'TÀI KHOẢN');
 
         const headerRow = ws.addRow(headerValues);
-        headerRow.height = 34;
+        const maxHeaderLen = headerValues.reduce((mx, v) => Math.max(mx, String(v || '').length), 0);
+        const estLines = Math.max(2, Math.ceil(maxHeaderLen / 16));
+        headerRow.height = Math.max(48, estLines * 16 + 10);
         headerRow.eachCell((cell) => {
             cell.font = { name: 'Times New Roman', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A5F' } };
@@ -3418,7 +3420,10 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
         ws.columns = [
             { width: 6 },
             { width: 26 },
-            ...danhMucColumns.map(() => ({ width: 17 })),
+            ...danhMucColumns.map((c) => {
+                const len = String(c.ten_khoan_chi || '').length;
+                return { width: len > 26 ? 21 : 18 };
+            }),
             { width: 22 },
             { width: 19 },
             { width: 18 },
