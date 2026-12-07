@@ -1866,6 +1866,9 @@ async function sendWorkbook(res, workbook, filename) {
                 if (cell.numFmt === '#,##0') {
                     const rawVal = cell.value && typeof cell.value === 'object' ? cell.value.result : cell.value;
                     cell.numFmt = vnMoneyNumFmt(rawVal);
+                } else if (cell.numFmt === '#,##0" đ"') {
+                    const rawVal = cell.value && typeof cell.value === 'object' ? cell.value.result : cell.value;
+                    cell.numFmt = `${vnMoneyNumFmt(rawVal)}" đ"`;
                 }
             });
         });

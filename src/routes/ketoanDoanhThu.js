@@ -1102,9 +1102,9 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
             'SL HS THAM GIA BÁN TRÚ',
             'GVCN (PHỤ CẤP)',
             `CHI THEO SL HS BÁN TRÚ (${donGiaHs.toLocaleString('vi-VN')}Đ/HS/THÁNG)`,
-            'SỐ TÀI KHOẢN NGƯỜI THỤ HƯỞNG',
-            'SỐ TIỀN LÃNH',
             'GHI CHÚ',
+            'SỐ TIỀN LÃNH',
+            'SỐ TÀI KHOẢN NGƯỜI THỤ HƯỞNG',
         ];
         sheet.getRow(headerRowIdx).height = 34;
         for (let c = 1; c <= 9; c += 1) {
@@ -1146,9 +1146,9 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 soHs,
                 tienGvcn,
                 { formula: `D${rn}*${donGiaHs}`, result: tienTheoHs },
-                String(r.so_tai_khoan || '').trim(),
-                { formula: `E${rn}+F${rn}`, result: soTienLanh },
                 String(r.ghi_chu || '').trim(),
+                { formula: `E${rn}+F${rn}`, result: soTienLanh },
+                String(r.so_tai_khoan || '').trim(),
             ];
 
             for (let c = 1; c <= 9; c += 1) {
@@ -1160,15 +1160,15 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
                     bottom: { style: 'thin' },
                     right: { style: 'thin' },
                 };
-                if (c === 1 || c === 3 || c === 7) {
+                if (c === 1 || c === 3 || c === 9) {
                     cell.alignment = { horizontal: 'center', vertical: 'middle' };
-                } else if (c === 2 || c === 9) {
-                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 9 };
+                } else if (c === 2 || c === 7) {
+                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 7 };
                 } else {
                     cell.alignment = { horizontal: 'right', vertical: 'middle' };
                     cell.numFmt = '#,##0';
                 }
-                if (c === 7) cell.numFmt = '@';
+                if (c === 9) cell.numFmt = '@';
             }
         });
 
@@ -1202,7 +1202,7 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 bottom: { style: 'double' },
                 right: { style: 'thin' },
             };
-            if (c <= 3 || c === 7) {
+            if (c <= 3 || c === 9) {
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
             } else if (c === 4 || c === 5 || c === 6 || c === 8) {
                 cell.alignment = { horizontal: 'right', vertical: 'middle' };
@@ -1247,7 +1247,7 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell(sigNameRow, 6).font = { bold: true, size: 11 };
         sheet.getCell(sigNameRow, 6).alignment = { horizontal: 'center', vertical: 'middle' };
 
-        [6, 26, 9, 14, 16, 20, 20, 17, 18].forEach((w, i) => {
+        [6, 26, 9, 14, 16, 20, 18, 17, 20].forEach((w, i) => {
             sheet.getColumn(i + 1).width = w;
         });
         sheet.pageSetup.printArea = `A1:I${sigNameRow}`;
@@ -1370,9 +1370,9 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
             'HỌ VÀ TÊN',
             'NHIỆM VỤ',
             'HỆ SỐ',
+            'GHI CHÚ',
             'SỐ TIỀN (VNĐ)',
             'SỐ TÀI KHOẢN',
-            'GHI CHÚ',
         ];
         sheet.getRow(headerRowIdx).height = 26;
         for (let c = 1; c <= 7; c += 1) {
@@ -1397,7 +1397,7 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
 
             const formula =
                 idx === 0 && activeMembers.length > 1
-                    ? `IF($C$9>0,$C$9-SUM(E${firstRow + 1}:E${lastRow}),0)`
+                    ? `IF($C$9>0,$C$9-SUM(F${firstRow + 1}:F${lastRow}),0)`
                     : `IF($F$6>0,ROUND($C$9*D${rn}/$F$6,0),0)`;
 
             sheet.getRow(rn).height = 22;
@@ -1406,30 +1406,30 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 String(m.ho_ten || '').trim(),
                 String(m.nhiem_vu || '').trim(),
                 hs,
+                String(m.ghi_chu || '').trim(),
                 { formula, result: soTien },
                 String(m.so_tai_khoan || '').trim(),
-                String(m.ghi_chu || '').trim(),
             ];
 
             for (let c = 1; c <= 7; c += 1) {
                 const cell = sheet.getCell(rn, c);
-                cell.font = { size: 11, bold: c === 2 || c === 5 };
+                cell.font = { size: 11, bold: c === 2 || c === 6 };
                 cell.border = {
                     top: { style: 'thin' },
                     left: { style: 'thin' },
                     bottom: { style: 'thin' },
                     right: { style: 'thin' },
                 };
-                if (c === 1 || c === 3 || c === 4 || c === 6) {
+                if (c === 1 || c === 3 || c === 4 || c === 7) {
                     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: c === 3 };
-                } else if (c === 5) {
+                } else if (c === 6) {
                     cell.alignment = { horizontal: 'right', vertical: 'middle' };
                     cell.numFmt = '#,##0';
                 } else {
-                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 7 };
+                    cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 5 };
                 }
                 if (c === 4) cell.numFmt = '#,##0.0';
-                if (c === 6) cell.numFmt = '@';
+                if (c === 7) cell.numFmt = '@';
             }
         });
 
@@ -1440,10 +1440,10 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell(sumRow, 4).value = activeMembers.length
             ? { formula: `SUM(D${firstRow}:D${lastRow})`, result: tongHeSo }
             : 0;
-        sheet.getCell(sumRow, 5).value = activeMembers.length
-            ? { formula: `SUM(E${firstRow}:E${lastRow})`, result: tongTienChi }
+        sheet.getCell(sumRow, 5).value = '';
+        sheet.getCell(sumRow, 6).value = activeMembers.length
+            ? { formula: `SUM(F${firstRow}:F${lastRow})`, result: tongTienChi }
             : 0;
-        sheet.getCell(sumRow, 6).value = '';
         sheet.getCell(sumRow, 7).value = '';
 
         for (let c = 1; c <= 7; c += 1) {
@@ -1456,9 +1456,9 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 bottom: { style: 'double' },
                 right: { style: 'thin' },
             };
-            if (c <= 3 || c === 4 || c === 6) {
+            if (c <= 3 || c === 4 || c === 7) {
                 cell.alignment = { horizontal: 'center', vertical: 'middle' };
-            } else if (c === 5) {
+            } else if (c === 6) {
                 cell.alignment = { horizontal: 'right', vertical: 'middle' };
                 cell.numFmt = '#,##0';
             } else {
@@ -1502,7 +1502,7 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell(sigNameRow, 5).font = { bold: true, size: 11 };
         sheet.getCell(sigNameRow, 5).alignment = { horizontal: 'center', vertical: 'middle' };
 
-        [6, 28, 26, 11, 18, 20, 20].forEach((w, i) => {
+        [6, 28, 26, 11, 20, 18, 20].forEach((w, i) => {
             sheet.getColumn(i + 1).width = w;
         });
         sheet.pageSetup.printArea = `A1:G${sigNameRow}`;

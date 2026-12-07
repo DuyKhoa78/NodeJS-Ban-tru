@@ -3227,14 +3227,29 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
             return letter;
         }
 
+        function vnMoneyNumFmtHideZero(val = 0) {
+            const n = Math.round(Number(val) || 0);
+            if (n === 0) return '""';
+            const abs = Math.abs(n);
+            if (n < 0) {
+                if (abs >= 1e9) return '0"."000"."000"."000;-0"."000"."000"."000;""';
+                if (abs >= 1e6) return '0"."000"."000;-0"."000"."000;""';
+                if (abs >= 1e3) return '0"."000;-0"."000;""';
+                return '0;-0;""';
+            }
+            if (abs >= 1e9) return '0"."000"."000"."000;-0"."000"."000"."000;""';
+            return '[>=1000000]0"."000"."000;[>=1000]0"."000;0';
+        }
+
         const firstCatColLetter = getExcelColLetter(3);
         const lastCatColLetter = getExcelColLetter(2 + danhMucColumns.length);
-        const totalColLetter = getExcelColLetter(2 + danhMucColumns.length + 1);
+        const totalColIdx = 2 + danhMucColumns.length + 2;
+        const totalColLetter = getExcelColLetter(totalColIdx);
 
         // 2. Header bảng
         const headerValues = ['STT', 'HỌ VÀ TÊN'];
         danhMucColumns.forEach((c) => headerValues.push(c.ten_khoan_chi));
-        headerValues.push('TỔNG CỘNG', 'TÀI KHOẢN', 'GHI CHÚ');
+        headerValues.push('GHI CHÚ', 'TỔNG CỘNG', 'TÀI KHOẢN');
 
         const headerRow = ws.addRow(headerValues);
         headerRow.height = 34;
@@ -3266,20 +3281,20 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
             });
 
             grandTotal += rowItem.rowTotal;
+            const cleanStk = (rowItem.so_tai_khoan && rowItem.so_tai_khoan !== '-' && rowItem.so_tai_khoan !== '—') ? String(rowItem.so_tai_khoan) : '';
+            const cleanGhiChu = (rowItem.ghi_chu && rowItem.ghi_chu !== '-' && rowItem.ghi_chu !== '—') ? String(rowItem.ghi_chu) : '';
+            rowValues.push(cleanGhiChu);
             rowValues.push({
                 formula: `SUM(${firstCatColLetter}${rNum}:${lastCatColLetter}${rNum})`,
                 result: rowItem.rowTotal > 0 ? rowItem.rowTotal : null,
             });
-            const cleanStk = (rowItem.so_tai_khoan && rowItem.so_tai_khoan !== '-' && rowItem.so_tai_khoan !== '—') ? String(rowItem.so_tai_khoan) : '';
-            const cleanGhiChu = (rowItem.ghi_chu && rowItem.ghi_chu !== '-' && rowItem.ghi_chu !== '—') ? String(rowItem.ghi_chu) : '';
             rowValues.push(cleanStk);
-            rowValues.push(cleanGhiChu);
 
             const row = ws.addRow(rowValues);
             row.height = 24;
 
             row.eachCell((cell, colNum) => {
-                cell.font = { name: 'Times New Roman', size: 11 };
+                cell.font = { name: 'Times New Roman', size: 11, bold: colNum === totalColIdx };
                 cell.border = {
                     top: { style: 'thin', color: { argb: 'FFCCCCCC' } },
                     left: { style: 'thin', color: { argb: 'FFCCCCCC' } },
@@ -3287,18 +3302,17 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
                     right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
                 };
 
-                if (colNum === 1) {
+                if (colNum === 1 || colNum === totalColCount) {
                     cell.alignment = { vertical: 'middle', horizontal: 'center' };
-                } else if (colNum === 2) {
+                    if (colNum === totalColCount) cell.numFmt = '@';
+                } else if (colNum === 2 || colNum === 2 + danhMucColumns.length + 1) {
                     cell.alignment = { vertical: 'middle', horizontal: 'left' };
-                } else if (colNum >= 3 && colNum <= 2 + danhMucColumns.length + 1) {
+                } else if ((colNum >= 3 && colNum <= 2 + danhMucColumns.length) || colNum === totalColIdx) {
                     cell.alignment = { vertical: 'middle', horizontal: 'right' };
-                    cell.numFmt = '#,##0;-#,##0;""';
+                    const rawVal = cell.value && typeof cell.value === 'object' ? cell.value.result : cell.value;
+                    cell.numFmt = vnMoneyNumFmtHideZero(rawVal);
                 } else {
                     cell.alignment = { vertical: 'middle', horizontal: 'left' };
-                    if (colNum === totalColCount - 1) {
-                        cell.numFmt = '@';
-                    }
                 }
             });
         });
@@ -3313,11 +3327,11 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
             });
         });
         totalRowValues.push(
+            '',
             {
                 formula: `SUM(${totalColLetter}${startDataRowIndex}:${totalColLetter}${endDataRowIndex})`,
                 result: grandTotal > 0 ? grandTotal : null,
             },
-            '',
             ''
         );
 
@@ -3332,9 +3346,10 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
                 left: { style: 'thin', color: { argb: 'FFCCCCCC' } },
                 right: { style: 'thin', color: { argb: 'FFCCCCCC' } },
             };
-            if (colNum >= 3 && colNum <= 2 + danhMucColumns.length + 1) {
+            if ((colNum >= 3 && colNum <= 2 + danhMucColumns.length) || colNum === totalColIdx) {
                 cell.alignment = { vertical: 'middle', horizontal: 'right' };
-                cell.numFmt = '#,##0;-#,##0;""';
+                const rawVal = cell.value && typeof cell.value === 'object' ? cell.value.result : cell.value;
+                cell.numFmt = vnMoneyNumFmtHideZero(rawVal);
             } else {
                 cell.alignment = { vertical: 'middle', horizontal: 'center' };
             }
@@ -3404,9 +3419,9 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
             { width: 6 },
             { width: 26 },
             ...danhMucColumns.map(() => ({ width: 17 })),
+            { width: 22 },
             { width: 19 },
             { width: 18 },
-            { width: 22 },
         ];
 
         const safeKyAscii = String(ky.ten_ky || `Ky_${ky.id}`)
