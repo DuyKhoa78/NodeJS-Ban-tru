@@ -1370,7 +1370,7 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
 
         const workbook = new ExcelJS.Workbook();
         workbook.creator = schoolInfo.ten_truong || 'Trường THCS và THPT Lê Thị Hồng Gấm';
-        const sheet = workbook.addWorksheet(`BQL_35_T${mStr}-${nam}`, {
+        const sheet = workbook.addWorksheet(`BQL_T${mStr}-${nam}`, {
             pageSetup: {
                 paperSize: 9,
                 orientation: 'landscape',
@@ -1587,7 +1587,7 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
 
         autoFitSheetColumns(sheet, headerRowIdx, firstRow, sumRow, [
             { min: 5.5, max: 7, singleLineHeader: true },
-            { min: 20, max: 30, singleLineHeader: true },
+            { min: 28, max: 34, singleLineHeader: true },
             { min: 16, max: 28, singleLineHeader: true },
             { min: 9, max: 11, singleLineHeader: true },
             { min: 14, max: 18 },
@@ -1599,7 +1599,7 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
         return sendFormattedWorkbook(
             res,
             workbook,
-            `Chi_Ho_Tro_Ban_Quan_Ly_Phuc_Vu_Ban_Tru_35_Thang_${mStr}-${nam}.xlsx`
+            `Chi_Ho_Tro_Ban_Quan_Ly_Phuc_Vu_Ban_Tru_Thang_${mStr}-${nam}.xlsx`
         );
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });
