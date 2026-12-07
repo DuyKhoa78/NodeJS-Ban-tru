@@ -2470,7 +2470,7 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
             lblCell.font = {
                 bold: Boolean(def.isSummary),
                 size: 11,
-                color: { argb: def.isSummary ? 'FF065F46' : 'FF000000' },
+                color: { argb: def.isSummary ? 'FFB91C1C' : 'FF000000' },
             };
             lblCell.alignment = { horizontal: 'left', vertical: 'middle' };
 
@@ -2502,7 +2502,7 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
                 cell.font = {
                     bold: Boolean(def.isSummary),
                     size: 11,
-                    color: { argb: def.isSummary ? 'FF065F46' : 'FF000000' },
+                    color: { argb: def.isSummary ? 'FFB91C1C' : 'FF000000' },
                 };
             });
 
@@ -2511,15 +2511,17 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
                 settledMonthsCount > 0 ? { formula: `SUM(B${rIdx}:J${rIdx})`, result: rowSum } : '';
             tcCell.numFmt = '#,##0';
             tcCell.alignment = { horizontal: 'right', vertical: 'middle' };
-            tcCell.font = { bold: true, size: 11, color: { argb: 'FF065F46' } };
+            tcCell.font = { bold: true, size: 11, color: { argb: def.isSummary ? 'FFB91C1C' : 'FF065F46' } };
 
             for (let c = 1; c <= 11; c += 1) {
                 const cell = sheet.getCell(rIdx, c);
                 if (def.isSummary) {
+                    const bgNormal = def.isBottomDouble ? 'FFDCFCE7' : 'FFE0F2FE';
+                    const bgTc = def.isBottomDouble ? 'FF86EFAC' : 'FFBAE6FD';
                     cell.fill = {
                         type: 'pattern',
                         pattern: 'solid',
-                        fgColor: { argb: c === 11 ? 'FFA7F3D0' : 'FFECFDF5' },
+                        fgColor: { argb: c === 11 ? bgTc : bgNormal },
                     };
                 } else if (c === 11) {
                     cell.fill = {
