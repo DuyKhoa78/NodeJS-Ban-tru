@@ -3381,26 +3381,25 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
                 dayStr = parts[2];
             }
         }
-        const dateStr = `Thành phố Hồ Chí Minh, Ngày ${dayStr} tháng ${monthStr} năm ${yearStr}`;
+        const dateStr = `TP. Hồ Chí Minh, ngày ${dayStr} tháng ${monthStr} năm ${yearStr}`;
 
+        const rightSigStartCol = Math.max(1, totalColCount - 3);
         const dateRowValues = new Array(totalColCount).fill('');
-        const dateStartCol = Math.max(1, totalColCount - 4);
-        dateRowValues[dateStartCol - 1] = dateStr;
+        dateRowValues[rightSigStartCol - 1] = dateStr;
         const dateRow = ws.addRow(dateRowValues);
         dateRow.font = { name: 'Times New Roman', size: 11, italic: true };
-        ws.mergeCells(dateRow.number, dateStartCol, dateRow.number, totalColCount);
-        dateRow.getCell(dateStartCol).alignment = { vertical: 'middle', horizontal: 'center' };
+        ws.mergeCells(dateRow.number, rightSigStartCol, dateRow.number, totalColCount);
+        dateRow.getCell(rightSigStartCol).alignment = { vertical: 'middle', horizontal: 'center' };
 
         const signTitleRowValues = new Array(totalColCount).fill('');
         signTitleRowValues[1] = 'Người lập';
-        const gDocStartCol = Math.max(1, totalColCount - 1);
-        signTitleRowValues[gDocStartCol - 1] = schoolInfo.chuc_vu_ky_upper;
+        signTitleRowValues[rightSigStartCol - 1] = schoolInfo.chuc_vu_ky_upper;
         const signTitleRow = ws.addRow(signTitleRowValues);
         signTitleRow.font = { name: 'Times New Roman', size: 11, bold: true };
         signTitleRow.height = 22;
         signTitleRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' };
-        ws.mergeCells(signTitleRow.number, gDocStartCol, signTitleRow.number, totalColCount);
-        signTitleRow.getCell(gDocStartCol).alignment = { vertical: 'middle', horizontal: 'center' };
+        ws.mergeCells(signTitleRow.number, rightSigStartCol, signTitleRow.number, totalColCount);
+        signTitleRow.getCell(rightSigStartCol).alignment = { vertical: 'middle', horizontal: 'center' };
 
         ws.addRow([]);
         ws.addRow([]);
@@ -3408,13 +3407,13 @@ router.get('/ky-tong-hop/:id/export-excel', ketoanOrAdmin, async (req, res) => {
 
         const signNameRowValues = new Array(totalColCount).fill('');
         signNameRowValues[1] = req.user?.fullname || req.user?.username || ky.created_by_name || keToanUser?.fullname || 'Kế toán';
-        signNameRowValues[gDocStartCol - 1] = schoolInfo.nguoi_ky;
+        signNameRowValues[rightSigStartCol - 1] = schoolInfo.nguoi_ky;
         const signNameRow = ws.addRow(signNameRowValues);
         signNameRow.font = { name: 'Times New Roman', size: 11, bold: true };
         signNameRow.height = 22;
         signNameRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' };
-        ws.mergeCells(signNameRow.number, gDocStartCol, signNameRow.number, totalColCount);
-        signNameRow.getCell(gDocStartCol).alignment = { vertical: 'middle', horizontal: 'center' };
+        ws.mergeCells(signNameRow.number, rightSigStartCol, signNameRow.number, totalColCount);
+        signNameRow.getCell(rightSigStartCol).alignment = { vertical: 'middle', horizontal: 'center' };
 
         // Auto-fit độ rộng từng cột vừa khít với số tiền, nội dung và tiêu đề
         const calcFittedColWidth = (colIndex, headerText, valuesList, { minW = 10, maxW = 24, isText = false } = {}) => {
