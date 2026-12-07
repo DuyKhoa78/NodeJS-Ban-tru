@@ -680,11 +680,23 @@ router.get('/doanh-thu/bql', ketoanOrAdmin, async (req, res) => {
             schoolMonths.find((m) => m.thang === reqThang)?.nam ||
             schoolMonths[0].nam;
 
-        const [cfg, dtRow, bankLookup, maxAllowedInfo] = await Promise.all([
+        const ymKey = `${reqNam}-${String(reqThang).padStart(2, '0')}`;
+        const [cfg, dtRow, bankLookup, maxAllowedInfo, kyList, allHs] = await Promise.all([
             ensureNamHocConfig(namHoc),
             KeToanDoanhThuThang.findOne({ where: { nam_hoc: namHoc, nam: reqNam, thang: reqThang }, raw: true }),
             buildTeacherBankLookup(),
             getReportMaxAllowedDate(),
+            KeToanKyTongHop.findAll({
+                where: {
+                    ten_ky: { [Op.notILike]: '%hệ thống%' },
+                    [Op.or]: [{ created_by_name: null }, { created_by_name: { [Op.ne]: 'Hệ thống' } }],
+                },
+                raw: true,
+            }),
+            HocSinh.findAll({
+                attributes: ['id', 'lop', 'dang_hoc', 'ngay_vao', 'ngay_rut'],
+                raw: true,
+            }),
         ]);
 
         const lastDay = getLastDayOfMonthYMD(reqNam, reqThang);
@@ -707,11 +719,35 @@ router.get('/doanh-thu/bql', ketoanOrAdmin, async (req, res) => {
         const tyLeQlbt = parseFloat(cfg.ty_le_qlbt) || DEFAULT_TY_LE_QLBT;
         const tyLeThue = cfg.ty_le_thue !== undefined && cfg.ty_le_thue !== null ? parseFloat(cfg.ty_le_thue) : DEFAULT_TY_LE_THUE;
 
+        // Tính tổng đã chi DVPVBT (65%) của tháng = Chi BP trực tiếp + Chi GVCN + Chi khác
+        const chiBpTrucTiep = Math.round(
+            kyList
+                .filter((k) => k.tu_ngay && String(k.tu_ngay).slice(0, 7) === ymKey)
+                .reduce((s, k) => s + (parseFloat(k.tong_tien) || 0), 0)
+        );
+        const sortedClasses = getAllSortedClasses(allHs);
+        const hsStats = computeEndOfMonthClassCounts(allHs, sortedClasses, reqNam, reqThang, maxAllowedInfo.todayVN);
+        const phuCapGvcnCoDinh = parseFloat(cfg.phu_cap_gvcn_co_dinh) || DEFAULT_PHU_CAP_GVCN_CO_DINH;
+        const phuCapGvcnMoiHs = parseFloat(cfg.phu_cap_gvcn_moi_hs) || DEFAULT_PHU_CAP_GVCN_MOI_HS;
+        const gvcnRows = await ensureGvcnForMonth(namHoc, reqNam, reqThang, sortedClasses, bankLookup);
+        const gvcnSummary = calculateGvcnPayouts(
+            gvcnRows.map((r) => r.toJSON()),
+            hsStats.classCountsMap,
+            {
+                phu_cap_gvcn_co_dinh: phuCapGvcnCoDinh,
+                phu_cap_gvcn_moi_hs: phuCapGvcnMoiHs,
+            }
+        );
+        const chiGvcn = gvcnSummary.tong_tien_lanh;
+        const chiKhac = dtRow ? Math.round(parseFloat(dtRow.chi_khac) || 0) : 0;
+        const daChiDvbt = chiBpTrucTiep + chiGvcn + chiKhac;
+
         const calc = calculateBqlPayouts(
             doanhThuThang,
             tyLeQlbt,
             membersModel.map((m) => m.toJSON()),
-            tyLeThue
+            tyLeThue,
+            daChiDvbt
         );
 
         const chotCheck = await checkAttendanceFinalizedForRange(
@@ -728,6 +764,9 @@ router.get('/doanh-thu/bql', ketoanOrAdmin, async (req, res) => {
             max_allowed_date: maxAllowedInfo.maxAllowedDate,
             can_export: chotCheck.ok,
             export_block_reason: chotCheck.ok ? '' : chotCheck.error_message,
+            chi_bp_truc_tiep: chiBpTrucTiep,
+            chi_gvcn: chiGvcn,
+            chi_khac: chiKhac,
             ...calc,
             giao_vien_list: bankLookup.gvs,
         });
@@ -1314,9 +1353,11 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
         const doanhThu = Math.round(Number(req.body.doanh_thu) || 0);
         const tyLeThue = req.body.ty_le_thue !== undefined ? Number(req.body.ty_le_thue) : DEFAULT_TY_LE_THUE;
         const tyLeQlbt = Number(req.body.ty_le_qlbt) || DEFAULT_TY_LE_QLBT;
+        const tyLeDvpv = Math.round((100 - tyLeQlbt) * 100) / 100;
         const thue2 = Math.round((doanhThu * tyLeThue) / 100);
-        const tienSauThue = doanhThu - thue2;
-        const quyQlbt = Math.round((tienSauThue * tyLeQlbt) / 100);
+        const tienSauThue = Math.max(0, doanhThu - thue2);
+        const daChiDvbt = Math.max(0, Math.round(Number(req.body.da_chi_dvbt) || 0));
+        const quyQlbt = Math.max(0, tienSauThue - daChiDvbt);
         const rawMembers = Array.isArray(req.body.members) ? req.body.members : [];
         const activeMembers = rawMembers.filter((m) => m && m.kich_hoat !== false && String(m.ho_ten || '').trim());
 
@@ -1362,34 +1403,35 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
         sheet.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle' };
 
         sheet.mergeCells('A4:G4');
-        sheet.getCell('A4').value = `CHI HỖ TRỢ BAN QUẢN LÝ PHỤC VỤ BÁN TRÚ (${tyLeQlbt}%) - THÁNG ${mStr}/${nam}`;
+        sheet.getCell('A4').value = `CHI HỖ TRỢ BAN QUẢN LÝ PHỤC VỤ BÁN TRÚ - THÁNG ${mStr}/${nam}`;
         sheet.getCell('A4').font = { bold: true, size: 13 };
         sheet.getCell('A4').alignment = { horizontal: 'center', vertical: 'middle' };
         sheet.getRow(4).height = 26;
 
-        const firstRow = 12;
+        const firstRow = 13;
         const lastRow = Math.max(firstRow, firstRow + activeMembers.length - 1);
         const tongHeSo = activeMembers.reduce((s, m) => s + (Number(m.he_so) || 0), 0);
         const donGiaBinhQuan = tongHeSo > 0 ? Math.round(quyQlbt / tongHeSo) : 0;
 
-        // Khối tham số công thức (dòng 6..9)
+        // Khối tham số công thức (dòng 6..10)
         const summaryMeta = [
             { r: 6, lblL: `Doanh thu thực thu tháng ${mStr}/${nam}:`, valL: doanhThu, lblR: 'Tổng hệ số:', valR: activeMembers.length ? { formula: `SUM(D${firstRow}:D${lastRow})`, result: tongHeSo } : 0, fmtR: '#,##0.0' },
-            { r: 7, lblL: `Thuế ${tyLeThue}%:`, valL: { formula: `ROUND(C6*${tyLeThue / 100},0)`, result: thue2 }, lblR: 'Đơn giá bình quân:', valR: { formula: 'IF(F6>0,ROUND(C9/F6,0),0)', result: donGiaBinhQuan }, fmtR: '#,##0' },
-            { r: 8, lblL: 'Doanh số tính thu nhập (100%):', valL: { formula: 'C6-C7', result: tienSauThue }, lblR: '', valR: '', fmtR: '' },
-            { r: 9, lblL: `Quỹ quản lý điều hành (${tyLeQlbt}%):`, valL: { formula: `ROUND(C8*${tyLeQlbt / 100},0)`, result: quyQlbt }, lblR: '', valR: '', fmtR: '' },
+            { r: 7, lblL: `Thuế ${tyLeThue}%:`, valL: { formula: `ROUND(C6*${tyLeThue / 100},0)`, result: thue2 }, lblR: 'Đơn giá bình quân:', valR: { formula: 'IF(F6>0,ROUND(C10/F6,0),0)', result: donGiaBinhQuan }, fmtR: '#,##0' },
+            { r: 8, lblL: 'Doanh số tính thu nhập (quy đổi 100%):', valL: { formula: 'C6-C7', result: tienSauThue }, lblR: '', valR: '', fmtR: '' },
+            { r: 9, lblL: `DVPVBT (${tyLeDvpv}%) đã chi:`, valL: daChiDvbt, lblR: '', valR: '', fmtR: '' },
+            { r: 10, lblL: 'Quỹ chi Ban Quản lý (Còn lại):', valL: { formula: 'MAX(0,C8-C9)', result: quyQlbt }, lblR: '', valR: '', fmtR: '' },
         ];
         summaryMeta.forEach((item) => {
             sheet.getRow(item.r).height = 20;
             sheet.mergeCells(item.r, 1, item.r, 2);
             sheet.getCell(item.r, 1).value = item.lblL;
-            sheet.getCell(item.r, 1).font = { bold: item.r === 9, size: 11 };
+            sheet.getCell(item.r, 1).font = { bold: item.r === 10, size: 11 };
             sheet.getCell(item.r, 1).alignment = { horizontal: 'left', vertical: 'middle' };
 
             const cVal = sheet.getCell(item.r, 3);
             cVal.value = item.valL;
             cVal.numFmt = '#,##0';
-            cVal.font = { bold: true, size: 11, color: { argb: item.r === 9 ? 'FF065F46' : 'FF000000' } };
+            cVal.font = { bold: true, size: 11, color: { argb: item.r === 10 ? 'FF065F46' : 'FF000000' } };
             cVal.alignment = { horizontal: 'right', vertical: 'middle' };
 
             if (item.lblR) {
@@ -1405,7 +1447,7 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
             }
         });
 
-        const headerRowIdx = 11;
+        const headerRowIdx = 12;
         sheet.getRow(headerRowIdx).values = [
             'STT',
             'HỌ VÀ TÊN',
@@ -1438,8 +1480,8 @@ router.post('/doanh-thu/bql/xuat-excel', ketoanOrAdmin, async (req, res) => {
 
             const formula =
                 idx === 0 && activeMembers.length > 1
-                    ? `IF($C$9>0,$C$9-SUM(E${firstRow + 1}:E${lastRow}),0)`
-                    : `IF($F$6>0,ROUND($C$9*D${rn}/$F$6,0),0)`;
+                    ? `IF($C$10>0,$C$10-SUM(E${firstRow + 1}:E${lastRow}),0)`
+                    : `IF($F$6>0,ROUND($C$10*D${rn}/$F$6,0),0)`;
 
             sheet.getRow(rn).height = 22;
             sheet.getRow(rn).values = [
@@ -1740,13 +1782,13 @@ router.post('/doanh-thu/tong-hop/xuat-excel', ketoanOrAdmin, async (req, res) =>
                 { formula: `C${rn}*${donGia}`, result: Math.round(Number(r.tien_thu_thuc_te) || 0) },
                 { formula: `ROUND(D${rn}*${taxRate},0)`, result: Math.round(Number(r.thue_2) || 0) },
                 { formula: `D${rn}-E${rn}`, result: Math.round(Number(r.tien_sau_thue) || 0) },
-                { formula: `ROUND(F${rn}*${qlRate},0)`, result: Math.round(Number(r.qlbt_35) || 0) },
-                { formula: `F${rn}-G${rn}`, result: Math.round(Number(r.dvpvbt_65) || 0) },
+                { formula: `IF(OR(C${rn}>0,L${rn}>0),MAX(0,F${rn}-L${rn}),0)`, result: Math.round(Number(r.qlbt_35) || 0) },
+                { formula: `ROUND(F${rn}*${tyLeDvpv / 100},0)`, result: Math.round(Number(r.dvpvbt_65) || 0) },
                 Math.round(Number(r.chi_bp_truc_tiep) || 0),
                 Math.round(Number(r.chi_gvcn) || 0),
                 Math.round(Number(r.chi_khac) || 0),
                 { formula: `I${rn}+J${rn}+K${rn}`, result: Math.round(Number(r.cong_chi) || 0) },
-                { formula: `IF(OR(C${rn}>0,L${rn}>0),H${rn}-L${rn},0)`, result: Math.round(Number(r.con_lai) || 0) },
+                { formula: `IF(OR(C${rn}>0,L${rn}>0),F${rn}-G${rn}-L${rn},0)`, result: Math.round(Number(r.con_lai) || 0) },
                 String(r.ghi_chu || '').trim(),
             ];
 

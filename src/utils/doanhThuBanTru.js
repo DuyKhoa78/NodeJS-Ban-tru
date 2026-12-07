@@ -121,21 +121,28 @@ function isStudentEnrolledAtDate(hs, targetYMD) {
 }
 
 /**
- * Tính phân bổ 35% doanh thu cho Ban Quản lý theo hệ số,
- * tự động cân bằng phần lẻ làm tròn (1-3đ) vào dòng đầu tiên để tổng bằng đúng quỹ 35%.
+ * Tính phân bổ quỹ Ban Quản lý theo hệ số.
+ * - Khi có `daChiDvbt` (DVPVBT 65% đã chi): Quỹ BQL = max(0, Doanh số tính thu nhập 100% - Đã chi DVPVBT 65%).
+ * - Ngược lại fallback theo tỷ lệ `tyLeQlbt`%.
+ * Tự động cân bằng phần lẻ làm tròn (1-3đ) vào dòng đầu tiên để tổng bằng đúng quỹ BQL.
  */
 function calculateBqlPayouts(
     doanhThuThang,
     tyLeQlbt = DEFAULT_TY_LE_QLBT,
     members = [],
-    tyLeThue = DEFAULT_TY_LE_THUE
+    tyLeThue = DEFAULT_TY_LE_THUE,
+    daChiDvbt = null
 ) {
     const doanhThu = Math.max(0, Math.round(parseFloat(doanhThuThang) || 0));
     const taxRate = tyLeThue !== undefined && tyLeThue !== null ? parseFloat(tyLeThue) : DEFAULT_TY_LE_THUE;
     const thue2 = Math.round((doanhThu * taxRate) / 100);
     const tienSauThue = Math.max(0, doanhThu - thue2);
     const tyLe = parseFloat(tyLeQlbt) || DEFAULT_TY_LE_QLBT;
-    const quyQlbt = Math.round((tienSauThue * tyLe) / 100);
+    const hasDaChi = daChiDvbt !== null && daChiDvbt !== undefined;
+    const daChi = hasDaChi ? Math.max(0, Math.round(parseFloat(daChiDvbt) || 0)) : 0;
+    const quyQlbt = hasDaChi
+        ? Math.max(0, tienSauThue - daChi)
+        : Math.round((tienSauThue * tyLe) / 100);
 
     const activeIndices = [];
     let tongHeSo = 0;
@@ -192,6 +199,7 @@ function calculateBqlPayouts(
         thue_2: thue2,
         tien_sau_thue: tienSauThue,
         ty_le_qlbt: tyLe,
+        da_chi_dvbt: daChi,
         quy_qlbt: quyQlbt,
         tong_he_so: tongHeSo,
         don_gia_he_so: donGiaHeSo,
@@ -291,12 +299,8 @@ function calculateDoanhThuMonthRow({
 
     // Cột 4: Thuế (2%) = Cột 3 × 2%
     const thue2 = Math.round((doanhThu * taxRate) / 100);
-    // Cột 5: Doanh thu tính thu nhập = Cột 3 - Cột 4
+    // Cột 5: Doanh thu tính thu nhập (quy đổi 100%) = Cột 3 - Cột 4
     const doanhThuTinhThuNhap = Math.max(0, doanhThu - thue2);
-    // Cột 6: QLBT (35%) = Cột 5 × 35%
-    const qlbt35 = Math.round((doanhThuTinhThuNhap * qlRate) / 100);
-    // Cột 7: DVPVBT (65%) = Cột 5 - Cột 6 (= Cột 5 × 65%)
-    const dvpvbt65 = doanhThuTinhThuNhap - qlbt35;
 
     // 3 khoản chi trong DVPVBT: Chi BP trực tiếp, Chi GVCN, Chi khác -> Cộng chi
     const bpTrucTiep = Math.max(0, Math.round(parseFloat(chiBpTrucTiep) || 0));
@@ -305,7 +309,12 @@ function calculateDoanhThuMonthRow({
     const congChi = bpTrucTiep + gvcn + khac;
 
     const hasActivity = hsThucThu > 0 || doanhThu > 0 || congChi > 0;
-    const conLai = hasActivity ? dvpvbt65 - congChi : 0;
+    // Cột 6: QLBT = Quy đổi 100% - DVPVBT (65%) đã chi (còn lại mới chi cho Quản lý)
+    const qlbt35 = hasActivity ? Math.max(0, doanhThuTinhThuNhap - congChi) : 0;
+    // Cột 7: Định mức DVPVBT (65%) = Cột 5 × 65%
+    const dvpvbtRate = Math.round((100 - qlRate) * 100) / 100;
+    const dvpvbt65 = Math.round((doanhThuTinhThuNhap * dvpvbtRate) / 100);
+    const conLai = hasActivity ? doanhThuTinhThuNhap - qlbt35 - congChi : 0;
 
     return {
         so_hs_cuoi_thang: Number(soHsCuoiThang || 0),
