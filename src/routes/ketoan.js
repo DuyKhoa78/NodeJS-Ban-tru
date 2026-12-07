@@ -1193,10 +1193,12 @@ async function fetchAttendanceSourceData(startDate, endDate, options = {}) {
             y_te = yTeStats.totalMoney;
         }
 
-        // 5. Bán trú ăn (bt_an)
+        // 5. Bán trú ăn (bt_an) — Cô Mai Quỳnh Châu: Kiểm tra bán trú Vệ sinh an toàn thực phẩm (số ngày điểm danh Y tế × 100.000đ)
         let bt_an = 0;
+        let so_ca_bt_an = anInfo?.so_ca_bt_an || 0;
         if (isMaiQuynhChau) {
-            bt_an = 0;
+            so_ca_bt_an = yTeStats.hasRealData ? yTeStats.totalDays : 0;
+            bt_an = so_ca_bt_an * donGiaAn;
         } else if (anInfo) {
             bt_an = anInfo.tien_bt_an || 0;
         }
@@ -1247,7 +1249,7 @@ async function fetchAttendanceSourceData(startDate, endDate, options = {}) {
             },
             counts: {
                 so_ca_ngu: nguInfo?.so_ca_ngu || 0,
-                so_ca_an: anInfo?.so_ca_bt_an || 0,
+                so_ca_an: so_ca_bt_an,
                 so_ca_gs_an: anInfo?.so_ca_gs_an || (isMaiQuynhChau ? soNgayBanTru : 0),
                 so_ngay_ban_tru: soNgayBanTru,
                 so_ngay_y_te,
@@ -1309,8 +1311,13 @@ function computeCategorySourceValues(maKhoanChi, cleanName, person, cat, rates) 
         tienNguon = soNgay * donGia;
     } else if (maKhoanChi === 'bt_an') {
         donGia = donGiaAn || donGia || 100000;
-        tienNguon = person?.amounts?.bt_an || 0;
-        soNgay = isMaiQuynhChau ? 0 : (person?.counts?.so_ca_an || (tienNguon > 0 && donGia > 0 ? Math.round(tienNguon / donGia) : 0));
+        if (isMaiQuynhChau) {
+            soNgay = person?.counts?.so_ngay_y_te ?? person?.counts?.so_ca_an ?? soNgayYTe ?? 0;
+            tienNguon = person?.amounts?.bt_an ?? (soNgay * donGia);
+        } else {
+            tienNguon = person?.amounts?.bt_an || 0;
+            soNgay = person?.counts?.so_ca_an || (tienNguon > 0 && donGia > 0 ? Math.round(tienNguon / donGia) : 0);
+        }
     } else if (maKhoanChi === 'gs_an') {
         donGia = donGiaGsAn || donGia || 100000;
         tienNguon = person?.amounts?.gs_an || 0;
@@ -1568,6 +1575,10 @@ async function ensureKyDataFromDb(ky) {
                     anyChanged = true;
                 }
             } else if (thanhTien > 0 || soNgay > 0) {
+                const defaultBtAnNote =
+                    maKhoanChi === 'bt_an' && isMaiQuynhChauName(clean)
+                        ? 'Kiểm tra bán trú Vệ sinh an toàn thực phẩm'
+                        : '';
                 toCreateCts.push({
                     nguoi_nhan_id: nn.id,
                     ky_id: ky.id,
@@ -1583,7 +1594,7 @@ async function ensureKyDataFromDb(ky) {
                     tan_suat: tanSuat,
                     duoc_chon: targetDuocChon,
                     nguon_cap_nhat: targetNguonCapNhat,
-                    ghi_chu: inheritedGhiChu,
+                    ghi_chu: inheritedGhiChu || defaultBtAnNote,
                 });
             }
         }
@@ -1759,7 +1770,7 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
                     if (maKhoanChi === 'truc_phong') {
                         newSoNgay = person.counts.so_ca_ngu || 0;
                     } else if (maKhoanChi === 'bt_an') {
-                        newSoNgay = isMaiQuynhChau ? 0 : (person.counts.so_ca_an || 0);
+                        newSoNgay = isMaiQuynhChau ? (person.counts.so_ngay_y_te ?? soNgayYTe ?? 0) : (person.counts.so_ca_an || 0);
                     } else if (maKhoanChi === 'gs_an') {
                         newSoNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : (person.counts.so_ca_gs_an || 0);
                     } else if (maKhoanChi === 'thiet_bi') {
@@ -1809,6 +1820,10 @@ router.post('/ky-tong-hop/:id/dong-bo-nguon', ketoanOrAdmin, async (req, res) =>
                             tien_dieu_chinh: 0,
                             thanh_tien: newTienNguon,
                             nguon_cap_nhat: 'dong_bo_bao_cao',
+                            ghi_chu:
+                                maKhoanChi === 'bt_an' && isMaiQuynhChau
+                                    ? 'Kiểm tra bán trú Vệ sinh an toàn thực phẩm'
+                                    : '',
                         });
                     }
                 }
@@ -2670,7 +2685,7 @@ const handleChotKy = async (req, res) => {
                 if (col.ma_khoan_chi === 'truc_phong') {
                     soNgay = p.counts.so_ca_ngu || 0;
                 } else if (col.ma_khoan_chi === 'bt_an') {
-                    soNgay = isMaiQuynhChau ? 0 : (p.counts.so_ca_an || 0);
+                    soNgay = isMaiQuynhChau ? (p.counts.so_ngay_y_te ?? soNgayYTe ?? 0) : (p.counts.so_ca_an || 0);
                 } else if (col.ma_khoan_chi === 'gs_an') {
                     soNgay = isMaiQuynhChau ? (soNgayBanTru || 0) : (p.counts.so_ca_gs_an || 0);
                 } else if (col.ma_khoan_chi === 'thiet_bi') {
