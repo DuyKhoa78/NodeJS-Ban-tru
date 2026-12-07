@@ -1133,8 +1133,8 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
             'HỌ VÀ TÊN',
             'GVCN',
             'SL HS THAM GIA BÁN TRÚ',
-            'GVCN (PHỤ CẤP)',
             `CHI THEO SL HS BÁN TRÚ (${donGiaHs.toLocaleString('vi-VN')}Đ/HS/THÁNG)`,
+            'GVCN',
             'SỐ TIỀN LÃNH',
             'SỐ TÀI KHOẢN NGƯỜI THỤ HƯỞNG',
             'GHI CHÚ',
@@ -1177,8 +1177,8 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
                 String(r.ho_ten || '').trim(),
                 String(r.lop || '').trim(),
                 soHs,
-                tienGvcn,
                 { formula: `D${rn}*${donGiaHs}`, result: tienTheoHs },
+                tienGvcn,
                 { formula: `E${rn}+F${rn}`, result: soTienLanh },
                 String(r.so_tai_khoan || '').trim(),
                 String(r.ghi_chu || '').trim(),
@@ -1214,10 +1214,10 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
             ? { formula: `SUM(D${startDataRow}:D${lastDataRow})`, result: tongHs }
             : 0;
         sheet.getCell(totalRow, 5).value = rawRows.length
-            ? { formula: `SUM(E${startDataRow}:E${lastDataRow})`, result: tongGvcn }
+            ? { formula: `SUM(E${startDataRow}:E${lastDataRow})`, result: tongTheoHs }
             : 0;
         sheet.getCell(totalRow, 6).value = rawRows.length
-            ? { formula: `SUM(F${startDataRow}:F${lastDataRow})`, result: tongTheoHs }
+            ? { formula: `SUM(F${startDataRow}:F${lastDataRow})`, result: tongGvcn }
             : 0;
         sheet.getCell(totalRow, 7).value = rawRows.length
             ? { formula: `SUM(G${startDataRow}:G${lastDataRow})`, result: tongLanh }
@@ -1285,8 +1285,8 @@ router.post('/doanh-thu/gvcn/xuat-excel', ketoanOrAdmin, async (req, res) => {
             { min: 20, max: 30, singleLineHeader: true },
             { min: 7.5, max: 10, singleLineHeader: true },
             { min: 11, max: 15 },
-            { min: 13, max: 16 },
             { min: 16, max: 22 },
+            { min: 13, max: 16 },
             { min: 13, max: 17 },
             { min: 15, max: 20 },
             { min: 11, max: 22 },
