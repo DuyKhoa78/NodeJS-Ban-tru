@@ -1433,7 +1433,7 @@ function formatOfficialPayoutTitle(sortedPeriods = []) {
         act === 'tieng_anh'
             ? 'CHI HỖ TRỢ BAN QUẢN LÝ TỔ CHỨC HỌC TIẾNG ANH VỚI NGƯỜI NƯỚC NGOÀI'
             : act === 'ai'
-            ? 'CHI HỖ TRỢ BAN QUẢN LÝ CÂU LẠC BỘ AI'
+            ? 'CHI HỖ TRỢ BAN QUẢN LÝ TỔ CHỨC HỌC AI'
             : 'CHI HỖ TRỢ BAN QUẢN LÝ CÂU LẠC BỘ BÓNG BÀN';
     const monthTags = Array.from(new Set(sortedPeriods.map(resolvePeriodCalendarMonthYear)));
     const allSupplementary = sortedPeriods.every(
@@ -2346,7 +2346,7 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         data.ky?.loai_hoat_dong === 'tieng_anh'
             ? 'TIẾNG ANH'
             : data.ky?.loai_hoat_dong === 'ai'
-            ? 'CLB AI'
+            ? 'AI'
             : 'CLB BÓNG BÀN';
     const titleMonthMatch = String(data.ten_bang || '').match(/THÁNG\s*0?(\d{1,2})/i);
     const fileMonth = titleMonthMatch ? Number(titleMonthMatch[1]) : Number(data.ky?.thang) || '';
@@ -2418,7 +2418,7 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
             act === 'bong_ban'
                 ? 'CÂU LẠC BỘ BÓNG BÀN'
                 : act === 'ai'
-                ? 'CÂU LẠC BỘ AI'
+                ? 'TỔ CHỨC HỌC AI'
                 : 'TIẾNG ANH NGƯỜI NƯỚC NGOÀI';
         const tabName = act === 'bong_ban' ? 'BÓNG BÀN' : act === 'ai' ? 'AI' : 'TIẾNG ANH';
 
