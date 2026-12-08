@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { Op } = require('sequelize');
 const NodeCache = require('node-cache');
-const { HocSinh, DiemDanhHS, CauHinhHeThong, PhanCongTrucGV, CauHinhTuan, CauHinhNgay } = require('../models');
+const { HocSinh, GiaoVien, StaffUser, DiemDanhHS, CauHinhHeThong, PhanCongTrucGV, CauHinhTuan, CauHinhNgay } = require('../models');
 const { loginRequired, attachUser, roleRequired } = require('../middleware/auth');
 const { resolveSchoolInfoForDate } = require('../utils/schoolInfo');
 
@@ -85,6 +85,154 @@ router.get('/api/the-ban-tru/danh-sach', loginRequired, roleRequired('admin', 'h
                     photo: avatarUrl || '/user.jpg',
                 };
             }),
+        });
+    } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+const SPECIAL_TEACHER_POSITIONS = {
+    'vu quoc phong': 'Hiệu trưởng',
+    'huynh duc vinh': 'Phó Hiệu trưởng',
+    'tran thi hong cam': 'Phụ trách kế toán',
+    'mai quynh chau': 'Nhân viên Y tế',
+    'pham thi thanh ha': 'Học vụ',
+    'dang thi yen': 'Học vụ',
+    'dao thi cam hanh': 'Giám thị',
+    'tran ba lam': 'Giám thị',
+    'tran nhat tan': 'Thiết bị',
+    'nguyen ngoc cam': 'Bảo vệ',
+    'tran nhat thien thanh': 'Nhân viên',
+    'nguyen thi nhung': 'Nhân viên',
+    'dinh thi tuyet lan': 'Nhân viên',
+};
+
+function normalizeTeacherText(s) {
+    return String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .trim();
+}
+
+function buildTeacherCardPayload(g, staff, avatarsDir) {
+    const normName = normalizeTeacherText(g.ho_ten);
+    let chucVu = SPECIAL_TEACHER_POSITIONS[normName];
+    if (!chucVu) {
+        const rawPos = (staff?.position || '').trim();
+        if (rawPos && !['admin', 'gv', 'giao vien', 'giáo viên'].includes(rawPos.toLowerCase())) {
+            chucVu = rawPos;
+        } else {
+            chucVu = 'Giáo viên';
+        }
+    }
+    const fileGv = `gv_${g.id}.jpg`;
+    const fileGvPath = path.join(avatarsDir, fileGv);
+    const hasAvatar = fs.existsSync(fileGvPath);
+    const avatarUrl = hasAvatar ? `/uploads/avatars/${fileGv}?v=${Math.floor(fs.statSync(fileGvPath).mtimeMs)}` : null;
+    const maGv = `GV${String(g.id).padStart(3, '0')}`;
+
+    return {
+        id: maGv,
+        raw_id: g.id,
+        name: (g.ho_ten || '').trim().toUpperCase(),
+        ho_ten: (g.ho_ten || '').trim(),
+        chuc_vu: chucVu,
+        gt: g.gioi_tinh, // 0 = Nam, 1 = Nữ
+        nhiem_vu: g.nhiem_vu, // 0 = Điểm danh, 1 = Hỗ trợ
+        nhiem_vu_label: g.nhiem_vu === 0 ? 'Điểm danh' : 'Hỗ trợ',
+        so_dien_thoai: g.so_dien_thoai || '',
+        avatar_url: avatarUrl,
+    };
+}
+
+/**
+ * GET /api/the-ban-tru/giao-vien
+ * Trả danh sách toàn bộ Cán bộ / Giáo viên bán trú để in thẻ bán trú GV
+ */
+router.get('/api/the-ban-tru/giao-vien', loginRequired, roleRequired('admin', 'hoc_vu', 'giao_vien', 'ke_toan', 'quan_ly'), async (req, res) => {
+    try {
+        const [gvs, staffUsers, [ch]] = await Promise.all([
+            GiaoVien.findAll({
+                where: { dang_lam: true },
+                attributes: ['id', 'ho_ten', 'gioi_tinh', 'so_dien_thoai', 'nhiem_vu', 'ma_bao_mat'],
+                order: [['id', 'ASC']],
+                raw: true,
+            }),
+            StaffUser.findAll({
+                attributes: ['giao_vien_id', 'position', 'role'],
+                raw: true,
+            }),
+            CauHinhHeThong.findOrCreate({
+                where: { id: 1 },
+                defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Vũ Quốc Phong', ten_truong: 'LÊ THỊ HỒNG GẤM' },
+            }),
+        ]);
+
+        const staffByGvId = new Map();
+        for (const u of staffUsers) {
+            if (u.giao_vien_id) staffByGvId.set(Number(u.giao_vien_id), u);
+        }
+
+        const avatarsDir = path.resolve(__dirname, '../../uploads/avatars');
+        const teachers = gvs.map((g) => buildTeacherCardPayload(g, staffByGvId.get(Number(g.id)), avatarsDir));
+
+        return res.json({
+            ok: true,
+            nam_hoc: ch.nam_hoc || '2026-2027',
+            total: teachers.length,
+            teachers,
+        });
+    } catch (err) {
+        return res.status(500).json({ ok: false, error: err.message });
+    }
+});
+
+/**
+ * GET /api/the-ban-tru/cua-toi
+ * Trả thẻ bán trú của chính tài khoản Giáo viên / Nhân viên đang đăng nhập
+ */
+router.get('/api/the-ban-tru/cua-toi', loginRequired, async (req, res) => {
+    try {
+        const staff = await StaffUser.findByPk(req.user.id, {
+            attributes: ['id', 'fullname', 'position', 'role', 'giao_vien_id'],
+            raw: true,
+        });
+        if (!staff) {
+            return res.json({ ok: true, teacher: null });
+        }
+
+        const [[ch], allGvs] = await Promise.all([
+            CauHinhHeThong.findOrCreate({
+                where: { id: 1 },
+                defaults: { nam_hoc: '2026-2027', nguoi_phu_trach: 'Vũ Quốc Phong', ten_truong: 'LÊ THỊ HỒNG GẤM' },
+            }),
+            GiaoVien.findAll({
+                attributes: ['id', 'ho_ten', 'gioi_tinh', 'so_dien_thoai', 'nhiem_vu', 'ma_bao_mat', 'dang_lam'],
+                raw: true,
+            }),
+        ]);
+
+        let gv = null;
+        if (staff.giao_vien_id) {
+            gv = allGvs.find((g) => Number(g.id) === Number(staff.giao_vien_id)) || null;
+        }
+        if (!gv && staff.fullname) {
+            const normFull = normalizeTeacherText(staff.fullname);
+            gv = allGvs.find((g) => normalizeTeacherText(g.ho_ten) === normFull) || null;
+        }
+
+        if (!gv) {
+            return res.json({ ok: true, nam_hoc: ch.nam_hoc || '2026-2027', teacher: null });
+        }
+
+        const avatarsDir = path.resolve(__dirname, '../../uploads/avatars');
+        return res.json({
+            ok: true,
+            nam_hoc: ch.nam_hoc || '2026-2027',
+            teacher: buildTeacherCardPayload(gv, staff, avatarsDir),
         });
     } catch (err) {
         return res.status(500).json({ ok: false, error: err.message });

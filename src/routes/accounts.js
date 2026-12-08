@@ -234,8 +234,10 @@ router.post('/api/profile/update/', loginRequired, async (req, res) => {
     const user = await StaffUser.findByPk(userId);
     if (!user) return res.status(404).json({ ok: false, error: 'Không tìm thấy người dùng' });
 
+    const isTeacherOnly = user.role === 'giao_vien' && !user.is_superuser;
+
     await user.update({
-      fullname: fullname !== undefined ? fullname : user.fullname,
+      fullname: !isTeacherOnly && fullname !== undefined ? fullname : user.fullname,
       email: email !== undefined ? email : user.email,
       position: position !== undefined ? position : user.position,
     });
