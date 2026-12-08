@@ -1801,16 +1801,20 @@ function applySheetHeader(sheet, title, subtitle = '', schoolInfo = null) {
     sheet.mergeCells('A1:C1');
     sheet.getCell('A1').value = info.so_gd || 'SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH';
     sheet.getCell('A1').font = { bold: true, size: 11 };
+    sheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
     sheet.mergeCells('D1:H1');
     sheet.getCell('D1').value = 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM';
-    sheet.getCell('D1').alignment = { horizontal: 'center' };
+    sheet.getCell('D1').alignment = { horizontal: 'center', vertical: 'middle' };
     sheet.getCell('D1').font = { bold: true, size: 11 };
+    sheet.getRow(1).height = 20;
     sheet.mergeCells('A2:C2');
     sheet.getCell('A2').value = info.ten_truong_upper || 'TRƯỜNG THCS VÀ THPT LÊ THỊ HỒNG GẤM';
     sheet.getCell('A2').font = { bold: true, size: 11 };
+    sheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
     sheet.mergeCells('D2:H2');
     sheet.getCell('D2').value = 'Độc lập - Tự do - Hạnh phúc';
-    sheet.getCell('D2').alignment = { horizontal: 'center' };
+    sheet.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.getRow(2).height = 20;
     sheet.mergeCells('A4:H4');
     sheet.getCell('A4').value = title;
     sheet.getCell('A4').font = { bold: true, size: 14 };
@@ -2078,36 +2082,39 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         },
     });
 
-    // Header quốc hiệu & tên trường chuẩn biểu mẫu BQL / GVCN (6 cột A..F)
-    sheet.mergeCells('A1:B1');
+    // Header quốc hiệu & tên trường chuẩn biểu mẫu BQL / GVCN (6 cột A..F: gộp 3-3 cân đối A:C và D:F)
+    sheet.mergeCells('A1:C1');
     sheet.getCell('A1').value = schoolInfo.so_gd || 'SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH';
     sheet.getCell('A1').font = { size: 11 };
     sheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells('C1:F1');
-    sheet.getCell('C1').value = 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM';
-    sheet.getCell('C1').font = { bold: true, size: 12 };
-    sheet.getCell('C1').alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.mergeCells('D1:F1');
+    sheet.getCell('D1').value = 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM';
+    sheet.getCell('D1').font = { bold: true, size: 11 };
+    sheet.getCell('D1').alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.getRow(1).height = 20;
 
-    sheet.mergeCells('A2:B2');
+    sheet.mergeCells('A2:C2');
     sheet.getCell('A2').value = schoolInfo.ten_truong_upper || 'TRƯỜNG THCS VÀ THPT LÊ THỊ HỒNG GẤM';
     sheet.getCell('A2').font = { bold: true, size: 11 };
-    sheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    sheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells('C2:F2');
-    sheet.getCell('C2').value = 'Độc lập - Tự do - Hạnh phúc';
-    sheet.getCell('C2').font = { bold: true, underline: true, size: 12 };
-    sheet.getCell('C2').alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.mergeCells('D2:F2');
+    sheet.getCell('D2').value = 'Độc lập - Tự do - Hạnh phúc';
+    sheet.getCell('D2').font = { bold: true, underline: true, size: 11 };
+    sheet.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.getRow(2).height = 20;
 
-    sheet.mergeCells('A3:B3');
+    sheet.mergeCells('A3:C3');
     sheet.getCell('A3').value = '****';
-    sheet.getCell('A3').font = { size: 12 };
+    sheet.getCell('A3').font = { size: 11 };
     sheet.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells('C3:F3');
-    sheet.getCell('C3').value = dateHeaderLine;
-    sheet.getCell('C3').font = { italic: true, size: 12 };
-    sheet.getCell('C3').alignment = { horizontal: 'right', vertical: 'middle' };
+    sheet.mergeCells('D3:F3');
+    sheet.getCell('D3').value = dateHeaderLine;
+    sheet.getCell('D3').font = { italic: true, size: 11 };
+    sheet.getCell('D3').alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.getRow(3).height = 20;
 
     const formattedTitle = formatTitleTwoLinesForPayout(data.ten_bang);
     sheet.mergeCells('A5:F5');
