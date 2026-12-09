@@ -2082,13 +2082,13 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         },
     });
 
-    // Header quốc hiệu & tên trường chuẩn biểu mẫu BQL / GVCN (6 cột A..F: gộp 3-3 cân đối A:C và D:F)
+    // Header quốc hiệu & tên trường chuẩn biểu mẫu BQL / GVCN (7 cột A..G: gộp A:C và D:G)
     sheet.mergeCells('A1:C1');
     sheet.getCell('A1').value = schoolInfo.so_gd || 'SỞ GIÁO DỤC VÀ ĐÀO TẠO TP. HỒ CHÍ MINH';
     sheet.getCell('A1').font = { size: 11 };
     sheet.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells('D1:F1');
+    sheet.mergeCells('D1:G1');
     sheet.getCell('D1').value = 'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM';
     sheet.getCell('D1').font = { bold: true, size: 11 };
     sheet.getCell('D1').alignment = { horizontal: 'center', vertical: 'middle' };
@@ -2099,7 +2099,7 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
     sheet.getCell('A2').font = { bold: true, size: 11 };
     sheet.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells('D2:F2');
+    sheet.mergeCells('D2:G2');
     sheet.getCell('D2').value = 'Độc lập - Tự do - Hạnh phúc';
     sheet.getCell('D2').font = { bold: true, underline: true, size: 11 };
     sheet.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle' };
@@ -2110,23 +2110,23 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
     sheet.getCell('A3').font = { size: 11 };
     sheet.getCell('A3').alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells('D3:F3');
+    sheet.mergeCells('D3:G3');
     sheet.getCell('D3').value = dateHeaderLine;
     sheet.getCell('D3').font = { italic: true, size: 11 };
     sheet.getCell('D3').alignment = { horizontal: 'center', vertical: 'middle' };
     sheet.getRow(3).height = 20;
 
     const formattedTitle = formatTitleTwoLinesForPayout(data.ten_bang);
-    sheet.mergeCells('A5:F5');
+    sheet.mergeCells('A5:G5');
     sheet.getCell('A5').value = formattedTitle;
     sheet.getCell('A5').font = { bold: true, size: 14 };
     sheet.getCell('A5').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     sheet.getRow(5).height = formattedTitle.includes('\n') ? 42 : 28;
 
     const headerRowIdx = 7;
-    sheet.getRow(headerRowIdx).values = ['STT', 'HỌ VÀ TÊN', 'NHIỆM VỤ', 'HỆ SỐ', 'SỐ TIỀN', 'TÀI KHOẢN'];
+    sheet.getRow(headerRowIdx).values = ['STT', 'HỌ VÀ TÊN', 'NHIỆM VỤ', 'HỆ SỐ', 'SỐ TIỀN', 'TÀI KHOẢN', 'GHI CHÚ'];
     sheet.getRow(headerRowIdx).height = 25;
-    for (let c = 1; c <= 6; c += 1) {
+    for (let c = 1; c <= 7; c += 1) {
         const hCell = sheet.getCell(headerRowIdx, c);
         hCell.font = { bold: true, size: 12, color: { argb: 'FF000000' } };
         hCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -2146,7 +2146,12 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
             hsNum === 0 &&
             (String(row.nhiem_vu || '').toUpperCase().includes('GVCN') ||
                 /^\d{1,2}[A-Za-z]+\d*$/.test(String(row.ma_nhan_su || '').trim()));
-        const heSoDisplay = hsNum > 0 ? hsNum : isGvcn ? String(row.ma_nhan_su || '').trim() : '';
+        const heSoDisplay = hsNum > 0 ? hsNum : '';
+        const gvcnClass = String(row.ma_nhan_su || '').trim();
+        const rawNote = String(row.ghi_chu || '').trim();
+        const ghiChuDisplay = isGvcn
+            ? (gvcnClass && rawNote && !rawNote.includes(gvcnClass) ? `${gvcnClass} - ${rawNote}` : (gvcnClass || rawNote))
+            : rawNote;
         const actualVal = Math.round(asMoney(row.so_tien));
 
         let moneyCellValue = actualVal;
@@ -2160,10 +2165,10 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
             let baseFormula;
             let expectedBase;
             if (stdDays > 0 && Number.isFinite(benDays)) {
-                baseFormula = `ROUND(D${rIdx}*$I$8/${stdDays}*${benDays},0)`;
+                baseFormula = `ROUND(D${rIdx}*$J$8/${stdDays}*${benDays},0)`;
                 expectedBase = Math.round(hsNum * unitRateForFormula * (benDays / stdDays));
             } else {
-                baseFormula = `ROUND(D${rIdx}*$I$8,0)`;
+                baseFormula = `ROUND(D${rIdx}*$J$8,0)`;
                 expectedBase = Math.round(hsNum * unitRateForFormula);
             }
             let formulaStr =
@@ -2189,9 +2194,10 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
             heSoDisplay,
             moneyCellValue,
             String(row.so_tai_khoan || '').trim(),
+            ghiChuDisplay,
         ];
 
-        for (let c = 1; c <= 6; c += 1) {
+        for (let c = 1; c <= 7; c += 1) {
             const cell = sheet.getCell(rIdx, c);
             cell.font = { size: 12 };
             cell.border = {
@@ -2202,7 +2208,7 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
             };
             if (c === 2) cell.alignment = { horizontal: 'left', vertical: 'middle' };
             else if (c === 5) cell.alignment = { horizontal: 'right', vertical: 'middle' };
-            else cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: c === 3 };
+            else cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: c === 3 || c === 7 };
         }
 
         if (hsNum > 0) {
@@ -2212,6 +2218,7 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         }
         sheet.getCell(rIdx, 5).numFmt = '#,##0';
         sheet.getCell(rIdx, 6).numFmt = '@';
+        sheet.getCell(rIdx, 7).numFmt = '@';
     });
 
     const totalRow = startDataRow + members.length;
@@ -2227,8 +2234,9 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         ? { formula: `SUM(E${startDataRow}:E${totalRow - 1})`, result: totalAmount }
         : 0;
     sheet.getCell(totalRow, 6).value = '';
+    sheet.getCell(totalRow, 7).value = '';
 
-    for (let c = 1; c <= 6; c += 1) {
+    for (let c = 1; c <= 7; c += 1) {
         const tCell = sheet.getCell(totalRow, c);
         tCell.font = { bold: true, size: 12, color: { argb: 'FF000000' } };
         tCell.border = {
@@ -2246,24 +2254,24 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         }
     }
 
-    // Bảng tham số công thức đặt bên phải (cột H:I, nằm ngoài vùng in A1:F{nameRow})
+    // Bảng tham số công thức đặt bên phải (cột I:J, nằm ngoài vùng in A1:G{nameRow})
     if (useBqlFormula) {
-        sheet.mergeCells('H6:I6');
-        sheet.getCell('H6').value = 'THAM SỐ CÔNG THỨC (KHÔNG IN)';
-        sheet.getCell('H6').font = { bold: true, size: 10, color: { argb: 'FF0F172A' } };
-        sheet.getCell('H6').fill = {
+        sheet.mergeCells('I6:J6');
+        sheet.getCell('I6').value = 'THAM SỐ CÔNG THỨC (KHÔNG IN)';
+        sheet.getCell('I6').font = { bold: true, size: 10, color: { argb: 'FF0F172A' } };
+        sheet.getCell('I6').fill = {
             type: 'pattern',
             pattern: 'solid',
             fgColor: { argb: 'FFE2E8F0' },
         };
-        sheet.getCell('H6').alignment = { horizontal: 'center', vertical: 'middle' };
+        sheet.getCell('I6').alignment = { horizontal: 'center', vertical: 'middle' };
 
         const refRows = [
             { row: 7, label: 'Quỹ BQL', val: bqlPoolRounded, fmt: '#,##0', boldVal: true },
             {
                 row: 8,
                 label: 'Đơn giá 1 hệ số',
-                val: { formula: `IF(D${totalRow}>0,I7/D${totalRow},0)`, result: unitRateForFormula },
+                val: { formula: `IF(D${totalRow}>0,J7/D${totalRow},0)`, result: unitRateForFormula },
                 fmt: '#,##0',
                 boldVal: true,
             },
@@ -2274,7 +2282,7 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
                 row: 10,
                 label: 'Nhập CSVC (nghỉ phép)',
                 val: {
-                    formula: `I7-SUMIF(D${startDataRow}:D${totalRow - 1},">0",E${startDataRow}:E${totalRow - 1})`,
+                    formula: `J7-SUMIF(D${startDataRow}:D${totalRow - 1},">0",E${startDataRow}:E${totalRow - 1})`,
                     result: nhapCsvc,
                 },
                 fmt: '#,##0',
@@ -2282,8 +2290,8 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
             });
         }
         refRows.forEach((item) => {
-            const lblCell = sheet.getCell(item.row, 8);
-            const valCell = sheet.getCell(item.row, 9);
+            const lblCell = sheet.getCell(item.row, 9);
+            const valCell = sheet.getCell(item.row, 10);
             lblCell.value = item.label;
             lblCell.font = { size: 11, color: { argb: 'FF334155' } };
             lblCell.alignment = { horizontal: 'left', vertical: 'middle' };
@@ -2302,7 +2310,7 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
         });
     }
 
-    [6, 26, 28, 11, 17, 20, 3, 24, 16].forEach((width, i) => {
+    [6, 26, 26, 10, 16, 18, 12, 3, 24, 16].forEach((width, i) => {
         sheet.getColumn(i + 1).width = width;
     });
 
@@ -2313,7 +2321,7 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
     sheet.getCell(wordsRow, 1).font = { bold: true, italic: true, size: 12 };
     sheet.getCell(wordsRow, 1).alignment = { horizontal: 'right', vertical: 'middle' };
 
-    sheet.mergeCells(wordsRow, 3, wordsRow, 6);
+    sheet.mergeCells(wordsRow, 3, wordsRow, 7);
     sheet.getCell(wordsRow, 3).value = numberToVietnameseWords(totalAmount);
     sheet.getCell(wordsRow, 3).font = { bold: true, italic: true, size: 12 };
     sheet.getCell(wordsRow, 3).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
@@ -2324,10 +2332,10 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
     sheet.getCell(signRow, 1).font = { bold: true, size: 12 };
     sheet.getCell(signRow, 1).alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells(signRow, 4, signRow, 6);
-    sheet.getCell(signRow, 4).value = schoolInfo.chuc_vu_ky || 'Phó Hiệu Trưởng';
-    sheet.getCell(signRow, 4).font = { bold: true, size: 12 };
-    sheet.getCell(signRow, 4).alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.mergeCells(signRow, 5, signRow, 7);
+    sheet.getCell(signRow, 5).value = schoolInfo.chuc_vu_ky || 'Phó Hiệu Trưởng';
+    sheet.getCell(signRow, 5).font = { bold: true, size: 12 };
+    sheet.getCell(signRow, 5).alignment = { horizontal: 'center', vertical: 'middle' };
 
     const nameRow = signRow + 4;
     sheet.mergeCells(nameRow, 1, nameRow, 3);
@@ -2335,12 +2343,12 @@ router.get('/bang-chi/:id/xuat', financeOnly, async (req, res) => {
     sheet.getCell(nameRow, 1).font = { bold: true, size: 12 };
     sheet.getCell(nameRow, 1).alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.mergeCells(nameRow, 4, nameRow, 6);
-    sheet.getCell(nameRow, 4).value = schoolInfo.nguoi_ky || '';
-    sheet.getCell(nameRow, 4).font = { bold: true, size: 12 };
-    sheet.getCell(nameRow, 4).alignment = { horizontal: 'center', vertical: 'middle' };
+    sheet.mergeCells(nameRow, 5, nameRow, 7);
+    sheet.getCell(nameRow, 5).value = schoolInfo.nguoi_ky || '';
+    sheet.getCell(nameRow, 5).font = { bold: true, size: 12 };
+    sheet.getCell(nameRow, 5).alignment = { horizontal: 'center', vertical: 'middle' };
 
-    sheet.pageSetup.printArea = `A1:F${nameRow}`;
+    sheet.pageSetup.printArea = `A1:G${nameRow}`;
 
     const actFileLabel =
         data.ky?.loai_hoat_dong === 'tieng_anh'
