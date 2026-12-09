@@ -1433,7 +1433,7 @@ function formatOfficialPayoutTitle(sortedPeriods = []) {
         act === 'tieng_anh'
             ? 'CHI HỖ TRỢ BAN QUẢN LÝ TỔ CHỨC HỌC TIẾNG ANH VỚI NGƯỜI NƯỚC NGOÀI'
             : act === 'ai'
-            ? 'CHI HỖ TRỢ BAN QUẢN LÝ TỔ CHỨC HỌC AI'
+            ? 'CHI HỖ TRỢ BAN QUẢN LÝ CHƯƠNG TRÌNH TRÍ TUỆ NHÂN TẠO (AI)'
             : 'CHI HỖ TRỢ BAN QUẢN LÝ CÂU LẠC BỘ BÓNG BÀN';
     const monthTags = Array.from(new Set(sortedPeriods.map(resolvePeriodCalendarMonthYear)));
     const allSupplementary = sortedPeriods.every(
@@ -2426,7 +2426,7 @@ router.get('/tong-hop-9-thang/xuat', financeOnly, async (req, res) => {
             act === 'bong_ban'
                 ? 'CÂU LẠC BỘ BÓNG BÀN'
                 : act === 'ai'
-                ? 'TỔ CHỨC HỌC AI'
+                ? 'CHƯƠNG TRÌNH TRÍ TUỆ NHÂN TẠO (AI)'
                 : 'TIẾNG ANH NGƯỜI NƯỚC NGOÀI';
         const tabName = act === 'bong_ban' ? 'BÓNG BÀN' : act === 'ai' ? 'AI' : 'TIẾNG ANH';
 

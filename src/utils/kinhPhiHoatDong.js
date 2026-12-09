@@ -28,7 +28,7 @@ const ACTIVITY_CONFIG = Object.freeze({
     tien_gvcn: 4350000,
   },
   ai: {
-    label: 'Tổ chức học AI',
+    label: 'Chương trình Trí tuệ nhân tạo (AI)',
     shortLabel: 'AI',
     don_gia: 100000,
     ty_le_trich: 17,
