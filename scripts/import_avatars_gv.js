@@ -23,6 +23,7 @@ const FILE_NAME_ALIASES = {
   'khanh huyen': 'tran thi khanh huyen',
   'nguyenthinhung': 'nguyen thi nhung',
   'quynhchau': 'mai quynh chau',
+  'lycongthanh': 'ly cong thanh',
 };
 
 // Ảnh chân dung thật đã có sẵn trong Front-end/public/ cho các thầy/cô chưa có trong IMG/HINH THE BAN TRU
