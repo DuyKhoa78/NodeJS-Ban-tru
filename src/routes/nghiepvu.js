@@ -2795,6 +2795,10 @@ function getClusterRooms(maPhong) {
     return cluster ? [...cluster] : [maPhong];
 }
 
+// Kể từ Thứ Hai tuần sau (21/12/2026), GV không mặc định có mặt nữa — phải quét mã QR (Admin điểm danh)
+const GV_QR_ATTENDANCE_START_DATE = '2026-12-21';
+const defaultXacNhanTrucForDate = (ngay) => String(ngay || '') < GV_QR_ATTENDANCE_START_DATE;
+
 /** POST /api/lichtruc/save/ */
 router.post('/api/lichtruc/save/', loginRequired, roleRequired('admin', 'quan_ly'), async (req, res) => {
     const t = await sequelize.transaction();
@@ -2915,11 +2919,21 @@ router.post('/api/lichtruc/save/', loginRequired, roleRequired('admin', 'quan_ly
             }
         }
 
+        let resolvedXacNhanTruc;
+        if (typeof xac_nhan_truc === 'boolean') {
+            resolvedXacNhanTruc = xac_nhan_truc;
+        } else if (id) {
+            const existingForKeep = await PhanCongTrucGV.findByPk(id, { attributes: ['xac_nhan_truc'], transaction: t });
+            resolvedXacNhanTruc = existingForKeep ? Boolean(existingForKeep.xac_nhan_truc) : defaultXacNhanTrucForDate(ngay);
+        } else {
+            resolvedXacNhanTruc = defaultXacNhanTrucForDate(ngay);
+        }
+
         const data = {
             ma_gv_id, ma_phong_id, ngay,
             loai_truc: parseInt(loai_truc),
             nhiem_vu: assignedNV,
-            xac_nhan_truc: xac_nhan_truc !== false,
+            xac_nhan_truc: resolvedXacNhanTruc,
             ma_gv_truc_thay_id: finalGvThayId,
             ten_gv_truc_thay: finalTenThay,
             ngay_cap_nhat: new Date(),
@@ -3645,7 +3659,7 @@ router.post('/api/lichtruc/apply-khung/', loginRequired, roleRequired('admin', '
                         ma_phong_id: k.ma_phong_id,
                         ngay, loai_truc,
                         nhiem_vu: k.nhiem_vu ?? 0,
-                        xac_nhan_truc: true,
+                        xac_nhan_truc: defaultXacNhanTrucForDate(ngay),
                         ngay_cap_nhat: now,
                         nguoi_cap_nhat_id,
                     }, { transaction: t });
@@ -3706,7 +3720,7 @@ router.post('/api/lichtruc/apply-day-bu/', loginRequired, roleRequired('admin', 
                     ngay: targetDate,
                     loai_truc,
                     nhiem_vu: k.nhiem_vu ?? 0,
-                    xac_nhan_truc: true,
+                    xac_nhan_truc: defaultXacNhanTrucForDate(targetDate),
                     ngay_cap_nhat: now,
                     nguoi_cap_nhat_id,
                 }, { transaction: t });
