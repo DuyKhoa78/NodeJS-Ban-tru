@@ -342,6 +342,24 @@ function computeEndOfMonthClassCounts(allHs, sortedClasses, nam, thang, todayVN)
     };
 }
 
+// Tháng 12 được mở chốt/kết xuất sớm theo ngày hiện tại để phục vụ báo cáo chi tiêu cuối năm
+function isMonthUnlockedForReport(nam, thang, maxAllowedDate) {
+    const firstDay = `${nam}-${String(thang).padStart(2, '0')}-01`;
+    const lastDay = getLastDayOfMonthYMD(nam, thang);
+    if (Number(thang) === 12) {
+        return firstDay <= maxAllowedDate;
+    }
+    return lastDay <= maxAllowedDate;
+}
+
+function getEffectiveMonthCheckEnd(nam, thang, maxAllowedDate) {
+    const lastDay = getLastDayOfMonthYMD(nam, thang);
+    if (Number(thang) === 12 && lastDay > maxAllowedDate) {
+        return maxAllowedDate;
+    }
+    return lastDay;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 1. GET /api/ketoan/doanh-thu/tong-quan (Sheet 1: Bảng Doanh thu & Cân đối)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -435,7 +453,7 @@ router.get('/doanh-thu/tong-quan', ketoanOrAdmin, async (req, res) => {
                         ? Math.round(rawSavedTienThu / donGiaBanTru)
                         : 0;
             const chiKhac = saved ? parseFloat(saved.chi_khac) || 0 : 0;
-            const isCompletedMonth = m.last_day <= maxAllowedDate;
+            const isCompletedMonth = isMonthUnlockedForReport(m.nam, m.thang, maxAllowedDate);
             const hsStats = isCompletedMonth
                 ? computeEndOfMonthClassCounts(allHs, sortedClasses, m.nam, m.thang, todayVN)
                 : {
@@ -610,7 +628,7 @@ router.put('/doanh-thu/thang', ketoanOrAdmin, async (req, res) => {
             const tienThu = Math.round(soHsThucThu * donGiaBanTru);
             const chiKhacTotal = Math.max(0, Math.round(parseFloat(item.chi_khac) || 0));
 
-            if (lastDay > maxAllowedDate) {
+            if (!isMonthUnlockedForReport(nam, thang, maxAllowedDate)) {
                 if (soHsThucThu > 0 || chiKhacTotal > 0) {
                     await t.rollback();
                     return res.status(400).json({
@@ -700,7 +718,7 @@ router.get('/doanh-thu/bql', ketoanOrAdmin, async (req, res) => {
         ]);
 
         const lastDay = getLastDayOfMonthYMD(reqNam, reqThang);
-        if (lastDay > maxAllowedInfo.maxAllowedDate) {
+        if (!isMonthUnlockedForReport(reqNam, reqThang, maxAllowedInfo.maxAllowedDate)) {
             return res.status(400).json({
                 ok: false,
                 error: `Tháng ${String(reqThang).padStart(2, '0')}/${reqNam} chưa kết thúc (hiện chỉ cho phép thống kê đến tối đa ngày ${maxAllowedInfo.maxAllowedDate.split('-').reverse().join('/')}). Vui lòng chọn các tháng đã kết thúc.`,
@@ -750,9 +768,10 @@ router.get('/doanh-thu/bql', ketoanOrAdmin, async (req, res) => {
             daChiDvbt
         );
 
+        const effectiveCheckEnd = getEffectiveMonthCheckEnd(reqNam, reqThang, maxAllowedInfo.maxAllowedDate);
         const chotCheck = await checkAttendanceFinalizedForRange(
             `${reqNam}-${String(reqThang).padStart(2, '0')}-01`,
-            lastDay
+            effectiveCheckEnd
         );
 
         return res.json({
@@ -792,7 +811,7 @@ router.put('/doanh-thu/bql/luu-danh-sach', ketoanOrAdmin, async (req, res) => {
             return res.status(400).json({ ok: false, error: 'Thiếu thông tin tháng/năm' });
         }
         const maxAllowedBql = await getReportMaxAllowedDate();
-        if (getLastDayOfMonthYMD(nam, thang) > maxAllowedBql.maxAllowedDate) {
+        if (!isMonthUnlockedForReport(nam, thang, maxAllowedBql.maxAllowedDate)) {
             await t.rollback();
             return res.status(400).json({
                 ok: false,
@@ -895,8 +914,7 @@ router.get('/doanh-thu/gvcn', ketoanOrAdmin, async (req, res) => {
             getReportMaxAllowedDate(),
         ]);
 
-        const checkLastDay = getLastDayOfMonthYMD(reqNam, reqThang);
-        if (checkLastDay > maxAllowedInfo.maxAllowedDate) {
+        if (!isMonthUnlockedForReport(reqNam, reqThang, maxAllowedInfo.maxAllowedDate)) {
             return res.status(400).json({
                 ok: false,
                 error: `Tháng ${String(reqThang).padStart(2, '0')}/${reqNam} chưa kết thúc (hiện chỉ cho phép chốt sĩ số cuối tháng đến tối đa ngày ${maxAllowedInfo.maxAllowedDate.split('-').reverse().join('/')}). Vui lòng chọn các tháng đã kết thúc.`,
@@ -922,7 +940,8 @@ router.get('/doanh-thu/gvcn', ketoanOrAdmin, async (req, res) => {
             }
         );
 
-        const chotCheck = await checkAttendanceFinalizedForRange(hsStats.first_day, hsStats.last_day);
+        const effectiveGvcnCheckEnd = getEffectiveMonthCheckEnd(reqNam, reqThang, maxAllowedInfo.maxAllowedDate);
+        const chotCheck = await checkAttendanceFinalizedForRange(hsStats.first_day, effectiveGvcnCheckEnd);
 
         return res.json({
             ok: true,
@@ -962,7 +981,7 @@ router.put('/doanh-thu/gvcn/luu-danh-sach', ketoanOrAdmin, async (req, res) => {
             return res.status(400).json({ ok: false, error: 'Thiếu thông tin tháng/năm' });
         }
         const maxAllowedGvcn = await getReportMaxAllowedDate();
-        if (getLastDayOfMonthYMD(nam, thang) > maxAllowedGvcn.maxAllowedDate) {
+        if (!isMonthUnlockedForReport(nam, thang, maxAllowedGvcn.maxAllowedDate)) {
             await t.rollback();
             return res.status(400).json({
                 ok: false,

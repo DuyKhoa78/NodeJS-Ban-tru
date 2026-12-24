@@ -4067,6 +4067,17 @@ router.get('/api/baocao/hs-vang-ngay/', loginRequired, async (req, res) => {
 });
 
 /** GET /api/baocao/export-an/?thang=MM&nam=YYYY - Xuất báo cáo điểm danh ăn chính thức theo tháng */
+// Cho phép Tháng 12 kết xuất theo ngày đến tối đa maxAllowedDate dù chưa hết tháng 12 (báo cáo chi tiêu cuối năm)
+async function capDecemberEndIfNeeded(start, rawEnd, month, loaiTruc = null) {
+    const isDec = Number(month) === 12 || (String(start || '').slice(5, 7) === '12' && String(rawEnd || '').slice(5, 7) === '12');
+    if (!isDec) return { end: rawEnd, wasCapped: false };
+    const win = await getReportMaxAllowedDate({ loaiTruc });
+    if (start <= win.maxAllowedDate && rawEnd > win.maxAllowedDate) {
+        return { end: win.maxAllowedDate, wasCapped: true };
+    }
+    return { end: rawEnd, wasCapped: false };
+}
+
 router.get('/api/baocao/export-an/', loginRequired, async (req, res) => {
     try {
         const { thang, nam, tu_ngay, den_ngay } = req.query;
@@ -4075,15 +4086,16 @@ router.get('/api/baocao/export-an/', loginRequired, async (req, res) => {
         const start = (tu_ngay && /^\d{4}-\d{2}-\d{2}$/.test(tu_ngay))
             ? tu_ngay
             : `${year}-${String(month).padStart(2, '0')}-01`;
-        const end = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
+        const rawEnd = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
             ? den_ngay
             : getLastDayYMD(year, month);
+        const { end, wasCapped } = await capDecemberEndIfNeeded(start, rawEnd, month, 0);
 
         // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) hoặc vượt quá ngày cho phép thì không được xuất
         const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
             loaiTruc: 0,
-            expandRelatedMonth: true,
-            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
+            expandRelatedMonth: !wasCapped,
+            targetMonth: (!tu_ngay && !den_ngay && !wasCapped) ? { year, month } : null,
         });
         if (!chotCheck.ok) {
             return res.status(400).json({
@@ -4235,15 +4247,16 @@ router.get('/api/baocao/export-ngu/', loginRequired, async (req, res) => {
         const start = (tu_ngay && /^\d{4}-\d{2}-\d{2}$/.test(tu_ngay))
             ? tu_ngay
             : `${year}-${String(month).padStart(2, '0')}-01`;
-        const end = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
+        const rawEnd = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
             ? den_ngay
             : getLastDayYMD(year, month);
+        const { end, wasCapped } = await capDecemberEndIfNeeded(start, rawEnd, month, 1);
 
         // Ràng buộc: Chưa chốt điểm danh hoặc vượt quá ngày cho phép thì không được xuất danh sách học sinh
         const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
             loaiTruc: 1,
-            expandRelatedMonth: true,
-            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
+            expandRelatedMonth: !wasCapped,
+            targetMonth: (!tu_ngay && !den_ngay && !wasCapped) ? { year, month } : null,
         });
         if (!chotCheck.ok) {
             return res.status(400).json({
@@ -4390,12 +4403,13 @@ router.get('/api/baocao/tong-hop-lop/', loginRequired, roleRequired('admin', 'qu
         const year = parseInt(nam) || new Date().getFullYear();
         const month = parseInt(thang) || (new Date().getMonth() + 1);
         const start = tu_ngay || `${year}-${String(month).padStart(2, '0')}-01`;
-        const end = den_ngay || getLastDayYMD(year, month);
+        const rawEnd = den_ngay || getLastDayYMD(year, month);
+        const { end, wasCapped } = await capDecemberEndIfNeeded(start, rawEnd, month, null);
 
         // Ràng buộc: Chưa chốt điểm danh (hệ thống chốt tính là chưa chốt) thì không được thống kê / tính tiền học sinh
         const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
-            expandRelatedMonth: true,
-            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
+            expandRelatedMonth: !wasCapped,
+            targetMonth: (!tu_ngay && !den_ngay && !wasCapped) ? { year, month } : null,
         });
         if (!chotCheck.ok) {
             const [cauhinh] = await CauHinhHeThong.findOrCreate({
@@ -4628,15 +4642,16 @@ router.get('/api/baocao/suat-an-thang/', loginRequired, async (req, res) => {
         const start = (tu_ngay && /^\d{4}-\d{2}-\d{2}$/.test(tu_ngay))
             ? tu_ngay
             : `${year}-${pMonth}-01`;
-        const end = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
+        const rawEnd = (den_ngay && /^\d{4}-\d{2}-\d{2}$/.test(den_ngay))
             ? den_ngay
             : `${year}-${pMonth}-${String(lastDayNum).padStart(2, '0')}`;
+        const { end, wasCapped } = await capDecemberEndIfNeeded(start, rawEnd, month, 0);
 
         // Ràng buộc: Chưa chốt điểm danh (hệ thống tự chốt tính là chưa chốt) thì không được thống kê / tính tiền suất ăn tháng
         const chotCheck = await checkAttendanceFinalizedForRange(start, end, {
             loaiTruc: 0,
             expandRelatedMonth: false,
-            targetMonth: (!tu_ngay && !den_ngay) ? { year, month } : null,
+            targetMonth: (!tu_ngay && !den_ngay && !wasCapped) ? { year, month } : null,
         });
         if (!chotCheck.ok) {
             const [cauhinh] = await CauHinhHeThong.findOrCreate({
