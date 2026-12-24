@@ -8242,12 +8242,31 @@ router.get('/api/baocao/thong-ke-si-so-thang/', loginRequired, async (req, res) 
         const totalSummary = buildGroupSummary('TOÀN TRƯỜNG', null);
 
         // Kiểm tra trạng thái chốt điểm danh của tháng đang chọn
-        const chotCheck = await checkAttendanceFinalizedForRange(activeMonthMeta.first_day, activeMonthMeta.last_day, {
-            expandRelatedMonth: true,
-            targetMonth: { year: activeMonthMeta.year, month: activeMonthMeta.month },
+        // Tháng 12 được phép tính & kết xuất sớm theo ngày hiện tại (maxAllowedDate) phục vụ báo cáo cuối năm
+        const { end: effectiveCheckEnd, wasCapped: isDecCapped } = await capDecemberEndIfNeeded(
+            activeMonthMeta.first_day,
+            activeMonthMeta.last_day,
+            activeMonthMeta.month,
+            null
+        );
+        const chotCheck = await checkAttendanceFinalizedForRange(activeMonthMeta.first_day, effectiveCheckEnd, {
+            expandRelatedMonth: !isDecCapped,
+            targetMonth: isDecCapped ? null : { year: activeMonthMeta.year, month: activeMonthMeta.month },
         });
 
-        const siSiSo = resolveSchoolInfoForDate(cauhinh, activeMonthMeta.last_day);
+        const selectedMonthPayload = isDecCapped
+            ? (() => {
+                const [ey, em, ed] = effectiveCheckEnd.split('-');
+                return {
+                    ...activeMonthMeta,
+                    last_day: effectiveCheckEnd,
+                    last_day_dmy: `${ed}/${em}/${ey}`,
+                    last_day_short: `${ed}/${em}`,
+                };
+            })()
+            : activeMonthMeta;
+
+        const siSiSo = resolveSchoolInfoForDate(cauhinh, selectedMonthPayload.last_day);
         return res.json({
             ok: true,
             nam_hoc: namHocStr,
@@ -8255,7 +8274,7 @@ router.get('/api/baocao/thong-ke-si-so-thang/', loginRequired, async (req, res) 
             chuc_vu_ky: siSiSo.chuc_vu_ky_upper,
             nguoi_phu_trach: siSiSo.nguoi_ky,
             is_new_period: siSiSo.is_new_period,
-            selected_month: activeMonthMeta,
+            selected_month: selectedMonthPayload,
             months_meta: schoolMonths,
             classes: classesData,
             khoi_summaries: khoiSummaries,
